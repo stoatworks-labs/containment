@@ -4,7 +4,7 @@
 > (Anthropic), directed and reviewed by a human author. As of v0.1.1 it's had its **preset
 > menu checked in Arena 7.29 on macOS**, which sets values and reads them back rather than
 > looking at the plasma; nothing has watched it run there. On Windows v0.1.0 ran in Arena on
-> software rendering; v0.1.1 on Windows: WINDOWS_PENDING.
+> software rendering; v0.1.1 on Windows: this release's build passed the same gate (Arena 7.27.1, software rendering): all 42 controls as declared, 32 shown moving the picture (two of them once Temperature Tint or Field Lines is up), the three audio controls skipped, and all 9 presets listed and recalled exactly.
 > Everything else was measured by an offline harness that drives the
 > real plugin class, and the shaders it actually compiles, without a host. It checks the solver
 > against the textbook (a shock tube, an Alfvén wave, Rayleigh–Taylor growth, the bubble's
@@ -203,7 +203,7 @@ back; the presets were drawn there as stills, not watched moving, and the fixes 
 checked in the harness, not in Resolume. `oxbow probe` reads
 the bundle the way a host does and finds `SW Containment` / `CT01` / effect,
 and the physics has only been measured on macOS (Apple Silicon, M4 Max).
-**v0.1.1 on Windows:** WINDOWS_PENDING.
+**v0.1.1 on Windows:** this release's build passed the same gate (Arena 7.27.1, software rendering): all 42 controls as declared, 32 shown moving the picture (two of them once Temperature Tint or Field Lines is up), the three audio controls skipped, and all 9 presets listed and recalled exactly.
 **On Windows** (2026-09-24), a CI build of v0.1.0 loads, registers and
 renders in Resolume Arena 7.27.1 on win-lab (Mesa llvmpipe, no GPU): all 42
 host controls match what the plugin declares, all 32 testable controls move

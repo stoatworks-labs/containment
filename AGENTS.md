@@ -505,7 +505,7 @@ Not verified, or not done:
   fixes (repeats, audio, GL state, the log) are checked in the harness, not in
   Resolume. Never run on another GPU. The performance table predates 0.1.1 and
   wasn't measured again.
-- **Windows, v0.1.1:** WINDOWS_PENDING.
+- **Windows, v0.1.1:** this release's build passed the same gate (Arena 7.27.1, software rendering): all 42 controls as declared, 32 shown moving the picture (two of them once Temperature Tint or Field Lines is up), the three audio controls skipped, and all 9 presets listed and recalled exactly.
 - The x86_64 slice has never executed. On Windows, v0.1.0's CI build passed
   the fleet's Arena gate 9/9 twice on win-lab (Arena 7.27.1, Mesa llvmpipe,
   no GPU, 2026-09-24): 42 controls as declared, all 32 testable controls

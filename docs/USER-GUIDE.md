@@ -36,7 +36,7 @@ field lines lit by the plasma sitting on them.*
 > all 42 host controls matching what the plugin declares, and all 32 controls that can be tested
 > there move the picture (the three audio controls can't, as the test box has no sound device).
 > That's two runs, on software rendering, so it says nothing about a GPU or about speed.
-> v0.1.1 on Windows: WINDOWS_PENDING.
+> v0.1.1 on Windows: this release's build passed the same gate (Arena 7.27.1, software rendering): all 42 controls as declared, 32 shown moving the picture (two of them once Temperature Tint or Field Lines is up), the three audio controls skipped, and all 9 presets listed and recalled exactly.
 > Try it on a spare layer before you put it in a show.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
