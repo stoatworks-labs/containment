@@ -29,9 +29,10 @@ floors or the dual-energy switch.
 - Everything: `tools/verify.sh` (the FFGL pin, a fresh universal build, the
   shaders, `--offline`, every GL check at its own raster AND at 320x180, the
   mutation, the negative controls, the pipe, the sweep, lipo, plist, ad-hoc
-  signature, `oxbow probe`, the bench). It runs every step and counts.
+  signature, `oxbow probe`, the bench, the repeat film, the Arena presets). It
+  runs every step and counts: "all green: 54 passed, 0 failed".
 - No GL (what CI runs): `./build/cttest --offline` (`--names`, `--presets`,
-  `--reference`, `--vacuum` and their negative controls)
+  `--reference`, `--vacuum`, `--audio` and their negative controls)
 - Any check at another raster: `--size 320x180` (the grid keeps the check's
   aspect; only the light's path to the raster moves)
 - On another rasteriser: `CT_RENDERER=software` (Apple's software renderer,
@@ -40,7 +41,19 @@ floors or the dual-energy switch.
 - The solver: `--briowu`, `--alfven`, `--conserve`, `--divb`
 - The bottle: `--balance`, `--rt`, `--cusp`, `--frozen`, `--quench`, `--resist`
 - The model's guards: `--floors`, `--open`
-- The light and the host: `--still`, `--glow`, `--state`
+- The light and the host: `--still`, `--glow`, `--state` (dirties the host's
+  state, draws four times, compares: program, both framebuffers, array buffer,
+  pack/unpack alignment, 2D textures on units 0-15, InitGL included)
+- What Resolume's drawing does (0.1.1): `--repeats` (two and three draws an
+  instant are the plugin's own one-draw picture, bit for bit; a stopped clock
+  steps again), `--clock` (a paced milliseconds host: no repeat moves simulated
+  time), `--diag` (the log folder under `O'Brien's logs`, no shell),
+  `--audio` (offline: dt = 0 updates move no level, no kick)
+- `--repeat N` (1-64) draws every frame N times at the same host time, in any
+  mode. verify's "repeat" step films 120 frames with the beat, Audio Heat, Audio
+  Pellets and Field Lines on, once and three times, and compares the bytes.
+- Resolume's preset menu: `python3 tools/arena_presets_table.py --check` and the
+  kit's `build . --check` (verify's "Arena presets" step; see *Arena presets*)
 - The harness drives the shipped shader: `--mutation`
 - Every check against a wrong model: `--negative` (`CT_NEGATIVE=name` for one)
 - No dead controls: `python3 tools/sweep.py`
@@ -67,8 +80,19 @@ floors or the dual-energy switch.
   layer's target is the plugin's ambient, so a check that loads any other
   plasma must use Wall (see AGENTS.md). Its ghost never falls below ambient.
 - **Preset** is index 0 (the fleet's override model, `Presets.h`); row 1 is
-  the constructor's defaults and `--presets` holds them together. **Fuel**
-  tops the ball's footprint back up.
+  the constructor's defaults and `--presets` holds them together. Any change
+  of Preset re-ignites. **Fuel** tops the ball's footprint back up.
+- **A repeat must never reach `Simulate()`.** A draw within `kRepeatSeconds`
+  (0.5 ms) of the last redraws the last picture with the current Mix and
+  Exposure and advances nothing; more than `kMaxRepeats` (8) in a row is a
+  stopped clock. A repeat whose wanted grid differs (Detail, Boundary, a
+  resize) is a new frame. `ReadClock` no longer stalls the host's thread on one.
+- **Audio: `coefficient( dt <= 0 )` is 0**, so no time means no change.
+- **`ScopedGLState` wraps InitGL too** (`FFGLScreenQuad::Initialise` left the
+  VAO and VBO at 0) and saves 16 texture units; the `ffglex` `Scoped*` reset
+  to 0 rather than restore.
+- **The log folder is made with mkdir(2)**, never a shell, and not in the
+  constructor.
 - **Curvature g_eff scales with T / T_ball**; the drive's stream function is
   windowed about the ball.
 - **GLSL `tanh` returns NaN past |x| ≈ 44 here**; clamp its argument.
@@ -82,9 +106,33 @@ floors or the dual-energy switch.
   the website with a user guide (`docs/USER-GUIDE.md` is the source; the PDF is generated
   by the website's `build_guides.py`).
 
+## Arena presets
+- Resolume's own preset menu has nine: the six rows of `source/Presets.h`, each
+  setting Preset (which re-ignites) and writing its 24 values, plus Twelve Pole
+  Star, Clip Burst and Dying Ember from `presets/arena-extra.json` on Preset
+  Custom. An extra recalled while Preset is already Custom doesn't re-ignite.
+- `python3 tools/arena_presets_table.py` regenerates `presets/arena.json` from
+  `source/Presets.h` plus `presets/arena-extra.json`; never edit `arena.json` by
+  hand. `keep` (Ball X, Ball Y, Detail, Speed, Audio, Audio Heat, Audio Pellets,
+  View, Mix, Opacity) is never written.
+- Then `python3 ~/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py build .`
+  writes `presets/arena/**.xml`, compiled in and written on first load in Arena
+  or Avenue (`ArenaPresets.*`). Commit the XML with the JSON; verify's "Arena
+  presets" step fails if either is stale, and says "skipped … UNCHECKED"
+  without the kit.
+- Against a running Arena: `arena_presets.py check .` (`--port 18080` for win-lab).
+  Arena reads its presets folder once, at startup.
+- A shipped preset's name is permanent: dropped or renamed later, it stays on disk.
+
 ## Not done yet
-- Never loaded into Resolume on macOS (`oxbow probe` only). On Windows the
-  fleet's Arena gate passes 9/9 on llvmpipe (`plugin-bench/arena/expect/containment.json`).
+- On macOS, Resolume has only checked the preset menu: in Arena 7.29 all nine
+  presets are listed and recall exactly (`arena_presets.py check`), drawn as
+  stills, never watched moving (`oxbow probe` otherwise). On Windows the
+  fleet's Arena gate passed 9/9 on llvmpipe for v0.1.0
+  (`plugin-bench/arena/expect/containment.json`); v0.1.1: WINDOWS_PENDING.
+  The performance table predates 0.1.1 and wasn't re-measured.
+  `StoatworksAboutLinks.h` still opens an About button's link with `std::system`
+  (generated by stoatworks-backend, so it's fixed there or not at all).
   No OFX port. `StoatworksAbout.h` and `ATTRIBUTIONS.md` are generated by
   stoatworks-backend; do not hand-edit them.
 

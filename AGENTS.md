@@ -191,6 +191,45 @@ close, every pixel lit, and Field Line Count was dead (the sweep found it).
 The span is now the largest |A − A_centre| round the circle. Lines closer
 than two pixels fade.
 
+**A repeat draw must never reach `Simulate()`.** Resolume draws each instant
+two or more times (the output, the preview, the thumbnails) at the same host
+time. Up to 0.1.0 each draw ran the frame: the drive's OU amplitudes, the field
+lines' V-cycle and the audio all moved on, so the three views showed different
+plasma (388,702 of 518,400 values differ in `--repeats` on 0.1.0's code) and
+each extra draw cost 2.2 ms, about a quarter of a frame. From 0.1.1 a draw within
+`kRepeatSeconds` (0.5 ms) of the last redraws the last picture with the current
+Mix and Exposure and advances nothing (0.006 ms). A repeat that wants a
+different grid (Detail, Boundary, a resize) is a new frame, because the old
+state can't be shown on it. More than `kMaxRepeats` (8) in a row is a stopped
+clock, and every draw steps again. The guard also removed a host-thread stall in
+`ReadClock` on every repeat. `--repeats` and `--clock` each have a negative
+control with the guard taken out; `--repeat N`
+(1-64) draws every frame N times in any mode.
+
+**Audio: no time, no change.** The analyser's envelope coefficient was
+computed from dt, and dt = 0 gave a coefficient of 1: the envelope snapped to
+the current level, so Audio Heat dropped straight to it instead of easing off,
+and pellets fired on beats that weren't there (106 onsets against 14 on a
+noisy beat with one dt = 0 update a frame). `coefficient( dt <= 0 )` is 0 now;
+`--audio`, offline, holds Level and Kick to the run without the extra updates.
+
+**GL state: InitGL too, and sixteen units.** `ScopedGLState` saves and restores
+the program, the draw and read framebuffers, the array buffer, the pack and
+unpack alignment and 2D textures on units 0-15. It wraps InitGL as well as
+every frame, because `FFGLScreenQuad::Initialise` left the VAO and VBO at 0, and
+the `ffglex` `Scoped*` bindings reset to 0 rather than restore. `--state` now
+dirties the host's state, draws four times and compares (0.1.0's code left 50
+things wrong).
+
+**The log folder with a shell.** `mkdir -p '…'` through `std::system` broke on
+an apostrophe (`O'Brien's logs` came out as `OBriens logs`) and started a
+process inside the host. It's mkdir(2) a level at a time now (`--diag`); the
+constructor takes 0.02–0.05 ms.
+
+**macOS make keeps one-second timestamps.** An edit saved in the same second as
+the last build can be skipped. Delete the `.o` files to force it; touching them
+doesn't help.
+
 **A released ball fingers, and the marker's half-contour is not its edge.**
 This is what turned `--balance` red at Detail 512 (4.5 cells against a
 bound of 3), and it was the check, not the physics. The top-hat ball is let
@@ -347,7 +386,10 @@ software renderer, a different rasteriser, on this Mac.
 | `--glow` raster | 512² (1.2×10⁻⁶) and 320x180 (0.35): the bound is computed per size | the filter's sub-texel precision is in the bound (2⁻⁹ per pixel off a 1/256 step) |
 | `--state` | 320x180 both passes | **run on the software renderer**: passes; state, not pixels |
 | `--mutation` | runs `--briowu` and `--alfven` | as those |
-| `--reference`, `--vacuum`, `--names`, `--presets` | CPU only (`--offline`) | no GPU at all |
+| `--reference`, `--vacuum`, `--names`, `--presets`, `--audio` | CPU only (`--offline`) | no GPU at all |
+| `--repeats` | 480x270 and 320x180 | the plugin against itself, bit for bit: no tolerance to move |
+| `--clock` | 320x180 | counts of draws that moved simulated time, not pixels |
+| `--diag` | none | no pixels at all |
 
 Deliberately not relied on: exact cancellation (`--glow`'s bound carries
 rounding even where the resample is exact), `pow( 1.0, 1.0 ) == 1.0`, and
@@ -399,6 +441,21 @@ Two, both proving the harness drives the shaders the plugin compiles.
   Custom, then Clip Orb (= the constructor's defaults, held by `--presets`),
   Green Orb, Guide Field Bubble, Cusp Leak, Rayleigh-Taylor, Quench Fireball.
   Choosing a row re-ignites.
+- **Nine in Resolume's own preset menu** (0.1.1). The six rows each set Preset
+  to the row, the simplest way to get the row exactly and a fresh ball, *and*
+  write the row's 24 values, so the inspector shows them instead of the
+  operator's old ones (while Preset is on a row, the plugin ignores writes to
+  the controls it covers anyway). Three extras in `presets/arena-extra.json`,
+  Twelve Pole Star, Clip Burst and Dying Ember, set Preset to Custom and their
+  values; recalled while Preset is already Custom they don't re-ignite, so the
+  old ball keeps its shape until Ignite. They keep Ball X, Ball Y, Detail,
+  Speed, the audio controls, View, Mix and Arena's Opacity. The workflow:
+  `tools/arena_presets_table.py` regenerates `presets/arena.json` from
+  `Presets.h` plus `arena-extra.json`; then
+  `~/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py build .`
+  writes `presets/arena/**.xml`, which CMake compiles in; verify's "Arena
+  presets" step checks both are current. A shipped name is permanent: a preset
+  dropped or renamed later stays on users' disks.
 - **Fuel** (0–2 per τ_A, default 0.3): a steady gas puff that tops the ball's
   footprint back up towards its ignition profile. It only adds, at rest, so it
   holds a leaking ball up without pinning it. It has no physics check of its
@@ -427,17 +484,29 @@ Two, both proving the harness drives the shaders the plugin compiles.
 ## What is genuinely verified, and what is assumed
 
 Verified on this machine (2026-09-24, M4 Max, macOS 26.4): every check above,
-at each check's own raster and at 320x180; all 18 negative controls detected
-(3 of them offline); the in-harness mutation caught by two checks and the
-hand mutation by one; the sweep (33 parameters live); the pipe; `verify.sh` green (47 steps) on a fresh
+at each check's own raster and at 320x180; all 20 negative controls detected
+(3 of them offline; the two new in 0.1.1 are `--repeats`'s and `--clock`'s);
+the in-harness mutation caught by two checks and the
+hand mutation by one; the sweep (33 parameters live); the pipe; the repeat
+film (120 frames once and three times an instant, byte-identical); Resolume's
+preset menu held to `Presets.h` (`arena_presets_table.py --check` and the
+kit's `build . --check`); `verify.sh` green (54 steps) on a fresh
 universal build (`lipo` shows both slices, `oxbow probe` reads
 `SW Containment` / `CT01` / effect). On Apple's software renderer: `--state`
 and `--alfven` only.
 
 Not verified, or not done:
 
-- **Never loaded into Resolume on macOS**, and never run on another GPU.
-  The x86_64 slice has never executed. On Windows, v0.1.0's CI build passed
+- ☠️ **On a Mac, Resolume has only checked the preset menu.** In Arena 7.29 on
+  macOS all nine presets are listed, and adding the effect with each one gives
+  exactly the values `presets/arena.json` asks for (`arena_presets.py check`,
+  from stoatworks-backend/resolume-presets). That check sets values and reads
+  them back; the presets were drawn as stills, never watched moving. The 0.1.1
+  fixes (repeats, audio, GL state, the log) are checked in the harness, not in
+  Resolume. Never run on another GPU. The performance table predates 0.1.1 and
+  wasn't measured again.
+- **Windows, v0.1.1:** WINDOWS_PENDING.
+- The x86_64 slice has never executed. On Windows, v0.1.0's CI build passed
   the fleet's Arena gate 9/9 twice on win-lab (Arena 7.27.1, Mesa llvmpipe,
   no GPU, 2026-09-24): 42 controls as declared, all 32 testable controls
   live, the three audio controls untestable there. The expectation's first

@@ -1,9 +1,11 @@
 # containment
 
 > **AI-assisted project.** This codebase was created with [Claude](https://claude.com/claude-code)
-> (Anthropic), directed and reviewed by a human author. It has **never been
-> loaded into Resolume on a Mac**, only into Arena on Windows, on software rendering.
-> Everything below was measured by an offline harness that drives the
+> (Anthropic), directed and reviewed by a human author. As of v0.1.1 it's had its **preset
+> menu checked in Arena 7.29 on macOS**, which sets values and reads them back rather than
+> looking at the plasma; nothing has watched it run there. On Windows v0.1.0 ran in Arena on
+> software rendering; v0.1.1 on Windows: WINDOWS_PENDING.
+> Everything else was measured by an offline harness that drives the
 > real plugin class, and the shaders it actually compiles, without a host. It checks the solver
 > against the textbook (a shock tube, an Alfvén wave, Rayleigh–Taylor growth, the bubble's
 > pressure balance, the cusp angles, the open boundary, conservation), and against wrong models
@@ -111,7 +113,9 @@ What falls out of that without anyone arranging it:
 - **Preset:** Custom, or one of six whole bottles: Clip Orb (the defaults),
   Green Orb, Guide Field Bubble, Cusp Leak, Rayleigh-Taylor, Quench
   Fireball. A preset lays its values over the controls it owns (the
-  inspector keeps showing your own), and choosing one re-ignites.
+  inspector keeps showing your own), and choosing one re-ignites. The same
+  six in Resolume's own preset menu move the sliders too; see
+  [below](#presets-in-resolumes-preset-menu).
 - **Ball:** Ignite lays down a fresh ball of the given size and position.
   Temperature is its β against the reference field, 0.1 to 50. Profile is
   Gaussian or top hat. Pellet adds cold fuel. Feed is how fast the live clip
@@ -150,13 +154,56 @@ substeps. If a frame needs more than that (a very strong Field at a high
 Speed), **simulated time runs slow rather than going unstable**, and the
 diagnostics log says so.
 
+## Presets in Resolume's preset menu
+
+**Resolume's own preset menu** (the dropdown at the top of the effect's panel) has nine from
+v0.1.1. Six are the Preset control's whole bottles, Clip Orb, Green Orb, Guide Field Bubble,
+Cusp Leak, Rayleigh-Taylor and Quench Fireball: each sets the Preset control to the same
+bottle, so it re-ignites as choosing it there does, and writes the bottle's 24 values onto the
+sliders as well, so the inspector shows the bottle you're looking at. Three the control doesn't
+have set the sliders with Preset on Custom. **Twelve Pole Star** is a 12-coil bottle with 24 of
+its field lines lit; **Clip Burst** lets the clip's bright parts burst out and keep heating, so
+by about 15 seconds hot streaks fill the bottle; **Dying Ember** cools resistively with no fuel
+and fades to a red wisp over about 15 seconds, until Ignite relights it. If Preset was already
+on Custom, one of these three doesn't re-ignite, so the old ball keeps its shape until you
+press **Ignite**.
+
+There's nothing to install: the first time Arena or Avenue loads Containment, it writes them
+into `Documents/Resolume Arena/Presets/Video Effects/SW Containment/` (Avenue's own folder in
+Avenue) before Resolume reads that folder. Loaded anywhere but Resolume, it writes nothing.
+Like the Preset control, they leave Ball X, Ball Y, Detail, Speed, the three audio controls,
+View, Mix and Arena's own Opacity alone. Containment only replaces a preset it wrote and you
+haven't changed: edit one and yours stays, delete one and it stays gone. Delete the folder to
+get all nine back, or set `STOATWORKS_ARENA_PRESETS=off` to stop it writing anything.
+
 ## Status
 
-**v0.1.0, 2026-09-24, and still early days.**
+**v0.1.1, and still early days.** v0.1.0 came out on 2026-09-24. v0.1.1 adds the
+[preset menu](#presets-in-resolumes-preset-menu) and fixes what Resolume's way of drawing did
+to it:
 
-It's **never been loaded into Resolume on macOS**. `oxbow probe` reads
+- **The same plasma in every view, and extra draws almost free.** Resolume draws each instant
+  more than once (the output, the preview, the thumbnails). In v0.1.0 the stirring, the field
+  lines and the audio moved on with every draw, so the three showed different plasma, and each
+  extra draw cost about a quarter of a frame (2.2 ms). Now a draw at the same host time, to
+  within half a millisecond, shows the last picture again with the current Mix and Exposure and
+  advances nothing, for 0.006 ms. More than eight in a row is taken as a stopped clock.
+- **Audio Heat and Audio Pellets no longer jump.** The extra draws made the audio response drop
+  straight to the current level instead of easing off, and pellets could fire on beats that
+  weren't there. It eases off at its set rate now.
+- **Logging works with an apostrophe** in your user folder's name, and adding the effect no
+  longer starts a background process.
+- **Resolume's drawing settings are handed back** exactly as it left them: the shader, the
+  framebuffers and the texture slots, in InitGL as well as every frame.
+
+On macOS, **Resolume has only checked the preset menu**. In Arena 7.29 all nine presets are
+listed, and adding the effect with each one gives exactly the values `presets/arena.json` asks
+for (`arena_presets.py check`, through Arena's REST API). That check sets values and reads them
+back; the presets were drawn there as stills, not watched moving, and the fixes above are
+checked in the harness, not in Resolume. `oxbow probe` reads
 the bundle the way a host does and finds `SW Containment` / `CT01` / effect,
 and the physics has only been measured on macOS (Apple Silicon, M4 Max).
+**v0.1.1 on Windows:** WINDOWS_PENDING.
 **On Windows** (2026-09-24), a CI build of v0.1.0 loads, registers and
 renders in Resolume Arena 7.27.1 on win-lab (Mesa llvmpipe, no GPU): all 42
 host controls match what the plugin declares, all 32 testable controls move
@@ -184,8 +231,13 @@ What's measured, on this Mac:
 | the open boundary | a cylindrical wave leaves: its one echo (~12%, as the old boundary's) is gone two crossings later to **0.7%**, where the old boundary kept 9%; the default look runs 20 Alfvén times with \|B\| never past the coils' own field (the old boundary: 29×) |
 | floors | fire on **none** of the default look's cell-steps; without them a Mach 30 double rarefaction blows up |
 | the light | Mix 0 is the input **bit for bit**; each glare stage holds the emission's light to **10⁻⁸** |
-| GL state | viewport, vertex array, program, units, framebuffer, blend, scissor, clear colour all as the host left them |
-| negative controls | **18** deliberately wrong models, **all 18** detected; a one-character change to the shipped limiter fails two checks |
+| GL state | viewport, vertex array, array buffer, program, draw and read framebuffers, pack and unpack alignment, 2D textures on units 0–15, blend, scissor, clear colour all as the host left them, InitGL included (v0.1.0's code: 50 wrong) |
+| repeats | each instant drawn twice and three times, at 480×270 and 320×180, is the plugin's own one-draw picture **bit for bit** (v0.1.0's code: 388,702 of 518,400 values differ); a repeat costs **0.006 ms** (2.2 ms before); verify also films 120 frames once and three times and compares the bytes |
+| clock | a milliseconds host, paced like Resolume: **0 of 40** repeat draws move simulated time (4 before) |
+| audio | audio updates with no time passed move nothing: Level and Kick exactly as with none (before, Level off by up to 0.650 and Kick by 1.0) |
+| diag | the log folder is made under a path with an apostrophe (`O'Brien`), with no background process |
+| presets | `tools/arena_presets_table.py --check` holds `presets/arena.json` to `source/Presets.h`, and the preset kit's `build . --check` holds the compiled-in XML to `presets/arena.json` |
+| negative controls | **20** deliberately wrong models, **all 20** detected; a one-character change to the shipped limiter fails two checks |
 | two rasters | every check at its own raster and at 320x180; the physics reads the same numbers at both, and the Alfvén wave the same on Apple's software renderer |
 | dead controls | **33** parameters, all live |
 
@@ -268,9 +320,13 @@ The offline harness renders the real plugin class without a host:
     ./build/cttest --still         Mix 0 is the identity
     ./build/cttest --glow          the glare makes no light
     ./build/cttest --state         the host's GL state comes back
+    ./build/cttest --repeats       two and three draws an instant are one draw's picture
+    ./build/cttest --clock --diag  the clock from Resolume-like draws; the log folder
+    ./build/cttest --audio         no time passed, no audio moved (no GL)
+    ./build/cttest --repeat 3 ...  any render or film, every instant drawn 3 times
     ./build/cttest --mutation      the harness drives the shipped shader
     ./build/cttest --open          the boundary: the echo leaves, the long run holds
-    ./build/cttest --offline       the checks that need no GL (names, presets, reference, coils)
+    ./build/cttest --offline       the checks that need no GL (names, presets, reference, coils, audio)
     ./build/cttest --negative      every check above, against a wrong model
     ./build/cttest --bench         720p through 4K, every Detail
     python3 tools/sweep.py         no control is silently dead

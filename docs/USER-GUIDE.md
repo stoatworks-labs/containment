@@ -17,7 +17,7 @@ harness rather than captured from Resolume: the Aurora colour ramp, a six-pole b
 slowly, curvature and stirring just past the point where the edge stays smooth, the glare, and
 field lines lit by the plasma sitting on them.*
 
-> **Before you rely on this:** it's released at **v0.1.0**, and it's still early days. I've
+> **Before you rely on this:** it's released at **v0.1.1**, and it's still early days. I've
 > measured the physics rather than taking it on trust, with a harness that drives the real plugin
 > class and the shaders it compiles without a host, and reads each claim back out of the state it
 > made. The Brio–Wu shock tube, along either axis, puts all five waves within 0.8 cells of an
@@ -26,14 +26,17 @@ field lines lit by the plasma sitting on them.*
 > field-line tension says they can't. A hot ball in a four-, six- or eight-pole bottle leaks
 > within 0.4° of the cusp angles the coils predict. The quench fireball's front moves at the
 > exact Riemann solution's speed to two cells, mass and energy are conserved to round-off in a
-> closed vessel, and eighteen models that are wrong on purpose, plus a one-character change to a
+> closed vessel, and twenty models that are wrong on purpose, plus a one-character change to a
 > shipped shader, all make those checks fail. All 33 controls are shown to change the picture.
-> It's **never been loaded into Resolume on macOS**, and it's only been measured on one Mac's
-> GPU (Apple M4 Max).
+> On macOS, as of v0.1.1, it's had its **preset menu checked in Arena 7.29**: all nine presets
+> are listed, and applying each one gives exactly the values it should. That check sets values
+> and reads them back, and the presets were drawn there as stills, so it says nothing about how
+> the plasma looks moving in Resolume. It's only been measured on one Mac's GPU (Apple M4 Max).
 > On Windows, a CI build of v0.1.0 loads, registers and renders in Resolume Arena 7.27.1, with
 > all 42 host controls matching what the plugin declares, and all 32 controls that can be tested
 > there move the picture (the three audio controls can't, as the test box has no sound device).
 > That's two runs, on software rendering, so it says nothing about a GPU or about speed.
+> v0.1.1 on Windows: WINDOWS_PENDING.
 > Try it on a spare layer before you put it in a show.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
@@ -176,6 +179,35 @@ corners is strong, so the step the solver can take is short, and the preset hits
 steps a frame on every frame. Simulated time then runs slower than Speed asks (it never goes
 unstable), and it costs more than the default. See **Performance**.
 
+### Presets in Resolume's preset menu
+
+From v0.1.1 Resolume's own preset menu, the dropdown at the top of the effect's panel, has nine:
+the six bottles above, plus three the Preset control doesn't have.
+
+These work differently from the Preset control, because Resolume writes them onto the sliders
+itself. Each of the six sets Preset to its bottle, so it re-ignites just as choosing it from the
+Preset control does, **and** moves the 24 sliders the bottle owns to its values, so the inspector
+shows the bottle you're looking at. The three extras set the sliders with Preset on Custom:
+
+- **Twelve Pole Star**: a 12-coil bottle with its field lines lit, 24 of them.
+- **Clip Burst**: the clip's bright parts burst outwards and keep heating, so by about 15 seconds
+  hot streaks fill the bottle.
+- **Dying Ember**: resistive cooling and no fuel. It fades to a red wisp over about 15 seconds,
+  and Ignite relights it.
+
+Any change of Preset re-ignites, so picking one of the extras after one of the six lights a fresh
+ball. But if Preset was already on Custom, an extra changes nothing that re-ignites, and the ball
+on screen keeps its shape until you press **Ignite**.
+
+There's nothing to install. The first time Arena or Avenue loads Containment, it writes them into
+`Documents/Resolume Arena/Presets/Video Effects/SW Containment/` (Avenue's own folder in Avenue)
+before Resolume reads that folder, so they're there on the first launch. Loaded anywhere but
+Resolume, it writes nothing. They leave the same things alone as the Preset control does: where
+the ball is (Ball X, Ball Y), Detail, Speed, the three Audio controls, View and Mix, and Arena's
+own Opacity too. Containment only replaces a preset it wrote and you haven't changed: edit one
+and yours stays, delete one and it stays gone. Delete the whole folder to get all nine back. Set
+`STOATWORKS_ARENA_PRESETS=off` to stop it writing anything.
+
 ---
 
 ## The Ball group
@@ -313,6 +345,10 @@ level. Off by default. Loud passages swell the ball and push it against the fiel
 **Audio Pellets** — fires a Pellet on each onset (a hit in the music). The slider is the
 detector's sensitivity; 0, the default, is off.
 
+From v0.1.1 both ease off at their set rate in Resolume. Before, Resolume's extra draws of each
+frame made the response drop straight to the current level, and pellets could fire on beats that
+weren't there.
+
 Neither has been tested against real audio in a host. The plugin assumes Resolume's 64 FFT bands
 are spread evenly from 0 Hz to half the sample rate, and nobody in the fleet has measured that.
 
@@ -359,7 +395,8 @@ they're a look in their own right.
 
 **Mix** — the plasma's light against your untouched clip, **0 to 1**, 1 by default. At 0 the
 output is your clip exactly, pixel for pixel. The plasma keeps running underneath whatever Mix
-says.
+says. The plasma itself is opaque: a keyed clip's transparent parts become empty, black plasma,
+and Mix crossfades that opaque picture over the clip.
 
 ---
 
@@ -374,6 +411,13 @@ A frame can take **at most 48 steps**. If the plasma needs more than that (a str
 high Speed, a fine Detail, Cusp Leak), **simulated time runs slower than Speed asks, and never
 goes unstable**. The picture carries on smoothly, it just moves slower than the number says. The
 plugin's log records when that happens.
+
+Resolume draws each frame more than once, for the output, the preview and the thumbnails. From
+v0.1.1 a draw at the same host time as the last, to within half a millisecond, shows the same
+picture again (with the current Mix and Exposure) and advances nothing, which costs almost nothing.
+Before v0.1.1 every draw moved the stirring, the field lines and the audio on, so the three showed
+different plasma, and each extra draw cost about a quarter of a frame. If the clock stops
+altogether (more than eight draws in a row at the same time), every draw steps it again.
 
 ![Quench Fireball a moment after the quench: a violet ring expanding from where the ball was](quench.png)
 
@@ -427,8 +471,10 @@ frame:
 frame to spare. Detail 512 and 1024 aren't real-time there, and at 1024 the 48-step limit bites
 as well, so simulated time also runs slow. **Open** costs more than Wall (about 13–16 ms at 1080p
 for the default look), and anything that makes the field stronger at the corners (a high Field,
-no guide field, Cusp Leak) costs more steps. Nothing was timed inside Resolume, and nothing was
-timed on a Windows GPU.
+no guide field, Cusp Leak) costs more steps. Resolume's extra draws of the same frame (the
+preview, the thumbnails) cost about 0.006 ms each from v0.1.1, against 2.2 ms before; the table
+above hasn't been measured again. Nothing was timed inside Resolume, and nothing was timed on a
+Windows GPU.
 
 ---
 
