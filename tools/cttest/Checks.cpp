@@ -1,6 +1,10 @@
 #include "Checks.h"
 
+#include "Diag.h"
 #include "Presets.h"
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -728,66 +732,152 @@ int RunState( const Perturb& )
 	if( !rig.Init( 320, 180 ) )
 		return 1;
 	rig.Set( PT_FIELD_LINES, 0.5f );
-	GLuint hostArray = 0;
+
+	//The host's own objects, none of them 0, so "put back" and "reset to 0"
+	//can be told apart: a vertex array, a buffer, a linked program, a second
+	//framebuffer to READ from, and a different texture on every unit.
+	constexpr int kUnits = 16;
+	GLuint hostArray = 0, hostBuffer = 0, readFBO = 0;
 	glGenVertexArrays( 1, &hostArray );
+	glGenBuffers( 1, &hostBuffer );
+	const float texel[ 4 ] = { 0.25f, 0.5f, 0.75f, 1.0f };
+	GLuint hostTextures[ kUnits ] = {};
+	for( GLuint& t : hostTextures )
+		t = MakeTexture( 1, 1, texel );
+	const GLuint readTexture = MakeTexture( 4, 4, nullptr );
+	glGenFramebuffers( 1, &readFBO );
+	glBindFramebuffer( GL_FRAMEBUFFER, readFBO );
+	glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, readTexture, 0 );
+	glBindFramebuffer( GL_FRAMEBUFFER, 0 );
+	GLuint hostProgram = 0;
+	{
+		const char* vs = "#version 410 core\nvoid main() { gl_Position = vec4( 0.0 ); }\n";
+		const char* fs = "#version 410 core\nout vec4 c;\nvoid main() { c = vec4( 1.0 ); }\n";
+		const GLuint v = glCreateShader( GL_VERTEX_SHADER ), f = glCreateShader( GL_FRAGMENT_SHADER );
+		glShaderSource( v, 1, &vs, nullptr );
+		glShaderSource( f, 1, &fs, nullptr );
+		glCompileShader( v );
+		glCompileShader( f );
+		hostProgram = glCreateProgram();
+		glAttachShader( hostProgram, v );
+		glAttachShader( hostProgram, f );
+		glLinkProgram( hostProgram );
+		glDeleteShader( v );
+		glDeleteShader( f );
+		GLint linked = 0;
+		glGetProgramiv( hostProgram, GL_LINK_STATUS, &linked );
+		if( !linked )
+		{
+			Check( false, "the harness's own host program did not link" );
+			return g_failures;
+		}
+	}
+
 	int problems = 0;
 	std::string what;
-	for( int frame = 0; frame < 3; ++frame )
+	//An allocating first frame, two more, and a repeat of the last instant.
+	const double times[] = { 0.0, 1.0 / 60.0, 2.0 / 60.0, 2.0 / 60.0 };
+	for( double time : times )
 	{
-		glBindFramebuffer( GL_FRAMEBUFFER, rig.outputFBO );
+		glBindFramebuffer( GL_DRAW_FRAMEBUFFER, rig.outputFBO );
+		glBindFramebuffer( GL_READ_FRAMEBUFFER, readFBO );
 		glViewport( 7, 5, 300, 170 );
 		glBindVertexArray( hostArray );
+		glBindBuffer( GL_ARRAY_BUFFER, hostBuffer );
 		glEnable( GL_BLEND );
 		glBlendFuncSeparate( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ZERO );
 		glClearColor( 0.2f, 0.3f, 0.4f, 0.5f );
 		glEnable( GL_SCISSOR_TEST );
 		glScissor( 0, 0, 320, 180 );
-		glActiveTexture( GL_TEXTURE0 );
-		glUseProgram( 0 );
-		rig.plugin.SetTime( frame / 60.0 );
+		glEnable( GL_DEPTH_TEST );
+		glEnable( GL_CULL_FACE );
+		glPixelStorei( GL_PACK_ALIGNMENT, 2 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 8 );
+		for( int u = 0; u < kUnits; ++u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glBindTexture( GL_TEXTURE_2D, hostTextures[ u ] );
+		}
+		glActiveTexture( GL_TEXTURE3 );
+		glUseProgram( hostProgram );
+
+		rig.plugin.SetTime( time );
 		if( rig.plugin.ProcessOpenGL( &rig.process ) != FF_SUCCESS )
 			return 1;
-		GLint viewport[ 4 ] = {}, array = 0, program = 0, unit = 0, fbo = 0, src = 0, dst = 0;
+
+		GLint viewport[ 4 ] = {}, array = 0, buffer = 0, program = 0, unit = 0, draw = 0, read = 0, src = 0, dst = 0;
+		GLint pack = 0, unpack = 0;
 		GLfloat clear[ 4 ] = {};
 		glGetIntegerv( GL_VIEWPORT, viewport );
 		glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &array );
+		glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &buffer );
 		glGetIntegerv( GL_CURRENT_PROGRAM, &program );
 		glGetIntegerv( GL_ACTIVE_TEXTURE, &unit );
-		glGetIntegerv( GL_FRAMEBUFFER_BINDING, &fbo );
+		glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &draw );
+		glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &read );
 		glGetIntegerv( GL_BLEND_SRC_RGB, &src );
 		glGetIntegerv( GL_BLEND_DST_RGB, &dst );
+		glGetIntegerv( GL_PACK_ALIGNMENT, &pack );
+		glGetIntegerv( GL_UNPACK_ALIGNMENT, &unpack );
 		glGetFloatv( GL_COLOR_CLEAR_VALUE, clear );
 		auto expect = [ & ]( bool ok, const char* name ) {
 			if( !ok )
 			{
 				++problems;
-				what += std::string( " " ) + name;
+				if( what.find( std::string( " " ) + name ) == std::string::npos )
+					what += std::string( " " ) + name;
 			}
 		};
 		expect( viewport[ 0 ] == 7 && viewport[ 1 ] == 5 && viewport[ 2 ] == 300 && viewport[ 3 ] == 170, "viewport" );
 		expect( array == static_cast< GLint >( hostArray ), "vertex-array" );
-		expect( program == 0, "program" );
-		expect( unit == GL_TEXTURE0, "active-unit" );
-		expect( fbo == static_cast< GLint >( rig.outputFBO ), "framebuffer" );
+		expect( buffer == static_cast< GLint >( hostBuffer ), "array-buffer" );
+		expect( program == static_cast< GLint >( hostProgram ), "program" );
+		expect( unit == GL_TEXTURE3, "active-unit" );
+		expect( draw == static_cast< GLint >( rig.outputFBO ), "draw-framebuffer" );
+		expect( read == static_cast< GLint >( readFBO ), "read-framebuffer" );
 		expect( glIsEnabled( GL_BLEND ) && src == GL_SRC_ALPHA && dst == GL_ONE_MINUS_SRC_ALPHA, "blend" );
 		expect( glIsEnabled( GL_SCISSOR_TEST ), "scissor" );
+		expect( glIsEnabled( GL_DEPTH_TEST ) && glIsEnabled( GL_CULL_FACE ), "depth-cull" );
+		expect( pack == 2 && unpack == 8, "pack-unpack" );
 		expect( clear[ 0 ] == 0.2f && clear[ 1 ] == 0.3f && clear[ 2 ] == 0.4f && clear[ 3 ] == 0.5f, "clear-colour" );
-		for( int u = 0; u < 16; ++u )
+		for( int u = 0; u < kUnits; ++u )
 		{
 			GLint bound = 0;
 			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
 			glGetIntegerv( GL_TEXTURE_BINDING_2D, &bound );
-			expect( bound == 0, "texture-unit" );
+			expect( bound == static_cast< GLint >( hostTextures[ u ] ), "texture-unit" );
 		}
 		glActiveTexture( GL_TEXTURE0 );
 	}
+	const GLenum error = glGetError();
+
+	glUseProgram( 0 );
+	glDeleteProgram( hostProgram );
+	for( int u = kUnits - 1; u >= 0; --u )
+	{
+		glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+		glBindTexture( GL_TEXTURE_2D, 0 );
+	}
+	glDeleteTextures( kUnits, hostTextures );
+	glBindFramebuffer( GL_FRAMEBUFFER, 0 );
+	glDeleteFramebuffers( 1, &readFBO );
+	glDeleteTextures( 1, &readTexture );
 	glDisable( GL_SCISSOR_TEST );
 	glDisable( GL_BLEND );
+	glDisable( GL_DEPTH_TEST );
+	glDisable( GL_CULL_FACE );
+	glPixelStorei( GL_PACK_ALIGNMENT, 4 );
+	glPixelStorei( GL_UNPACK_ALIGNMENT, 4 );
+	glBindBuffer( GL_ARRAY_BUFFER, 0 );
+	glDeleteBuffers( 1, &hostBuffer );
 	glBindVertexArray( 0 );
 	glDeleteVertexArrays( 1, &hostArray );
-	Check( problems == 0, fmt( "three frames: viewport, vertex array, program, active unit, framebuffer, blend, scissor, "
-	                           "clear colour and sixteen texture units all as the host left them (%d wrong:%s)",
-	                           problems, what.empty() ? " none" : what.c_str() ) );
+	Check( problems == 0,
+	       fmt( "four draws (allocating, two frames, a repeat), the host's own program, vertex array, buffer, a read "
+	            "framebuffer apart from the draw one, depth and cull on, alignments 2 / 8, unit 3 active and a texture on "
+	            "each of sixteen units: all as the host left them (%d wrong:%s)",
+	            problems, what.empty() ? " none" : what.c_str() ) );
+	Check( error == GL_NO_ERROR, fmt( "no GL error (0x%04x)", error ) );
 	return g_failures;
 }
 
@@ -2247,6 +2337,348 @@ int RunNames( const Perturb& perturb )
 }
 
 //===========================================================================
+// --repeats: Resolume draws every instant two or more times -- the preview,
+// the output, thumbnails -- with SetTime repeating the same time. Anything
+// stepped per CALL rather than per elapsed time runs fast there, and the
+// views of one instant disagree. The same take, drawn once and drawn three
+// times, must be the same take: the picture and the state, bit for bit.
+//===========================================================================
+int RunRepeats( const Perturb& perturb )
+{
+	Say( "\n=== repeats: each instant drawn three times, as Resolume does, is the take drawn once\n" );
+	int w = 480, h = 270;
+	ChooseRaster( w, h );
+	//Everything that keeps time: the solver and its clock, the coils' turn,
+	//the stirring's random walk, the field lines' V-cycle (seeded from the
+	//last draw's answer), the audio follower and its onsets (pellets), Feed.
+	auto setup = []( Rig& rig ) {
+		rig.feed = AudioFeed::Pulses;
+		rig.Set( PT_AUDIO_HEAT, 0.6f );
+		rig.Set( PT_AUDIO_PELLETS, 0.7f );
+		rig.Set( PT_FIELD_LINES, 0.5f );
+	};
+	const int frames = 90;
+	Rig once, thrice;
+	once.repeat   = 1;
+	thrice.repeat = 3;
+	if( perturb.countEveryDraw )
+	{
+		TestModel model;
+		model.countEveryDraw = true;
+		thrice.plugin.SetModelForTest( model );
+		Say( "  (WRONG MODEL: no repeat guard, every draw of an instant is a frame)\n" );
+	}
+	if( !once.Init( w, h ) || !thrice.Init( w, h ) )
+		return 1;
+	setup( once );
+	setup( thrice );
+	std::vector< Floats > views;
+	if( !once.Render( frames ) || !thrice.Render( frames, &views ) )
+		return 1;
+
+	const Floats a = once.Output(), b = thrice.Output();
+	size_t differ = 0;
+	double worst  = 0.0;
+	for( size_t i = 0; i < a.size(); ++i )
+		if( std::memcmp( &a[ i ], &b[ i ], sizeof( float ) ) != 0 )
+		{
+			++differ;
+			worst = std::max( worst, std::abs( static_cast< double >( a[ i ] ) - b[ i ] ) );
+		}
+	Check( differ == 0, fmt( "%dx%d, %d frames: the picture drawn three times an instant against once: %zu of %zu "
+	                         "values differ (worst by %.3g)",
+	                         w, h, frames, differ, a.size(), worst ) );
+
+	const Snapshot sa = Snapshot::Take( once.plugin ), sb = Snapshot::Take( thrice.plugin );
+	size_t stateDiffer = 0;
+	const Floats* fa[ 4 ] = { &sa.a, &sa.b, &sa.c, &sa.d };
+	const Floats* fb[ 4 ] = { &sb.a, &sb.b, &sb.c, &sb.d };
+	for( int t = 0; t < 4; ++t )
+		for( size_t i = 0; i < fa[ t ]->size() && i < fb[ t ]->size(); ++i )
+			if( std::memcmp( &( *fa[ t ] )[ i ], &( *fb[ t ] )[ i ], sizeof( float ) ) != 0 )
+				++stateDiffer;
+	Check( stateDiffer == 0 && sa.a.size() == sb.a.size(),
+	       fmt( "the plasma's state (%dx%d, four RGBA32F textures): %zu values differ; simulated time %.9f against %.9f, "
+	            "%lld substeps against %lld",
+	            sa.nx, sa.ny, stateDiffer, once.plugin.SimTime(), thrice.plugin.SimTime(), once.plugin.SubstepsTaken(),
+	            thrice.plugin.SubstepsTaken() ) );
+
+	size_t viewsDiffer = 0;
+	for( size_t v = 1; v < views.size(); ++v )
+		for( size_t i = 0; i < views[ 0 ].size(); ++i )
+			if( std::memcmp( &views[ v ][ i ], &views[ 0 ][ i ], sizeof( float ) ) != 0 )
+				++viewsDiffer;
+	Check( views.size() == 3 && viewsDiffer == 0,
+	       fmt( "the three views of the last instant (preview, output, thumbnail): %zu values differ between them",
+	            viewsDiffer ) );
+	Check( thrice.plugin.CountedDrawsForTest() == frames,
+	       fmt( "%lld of %lld draws counted as frames (want %d)", thrice.plugin.CountedDrawsForTest(),
+	            thrice.drawCount[ 0 ] + thrice.drawCount[ 1 ], frames ) );
+
+	//What a repeat costs the host's thread. A repeat that read the clock back
+	//straight after the counted draw waited there for every substep the GPU
+	//had just been given.
+	const double counted = thrice.drawMs[ 0 ] / std::max< long long >( 1, thrice.drawCount[ 0 ] );
+	const double repeat  = thrice.drawMs[ 1 ] / std::max< long long >( 1, thrice.drawCount[ 1 ] );
+	Check( repeat < 0.05 * counted, fmt( "a repeat draw costs %.3f ms of the host's thread against a counted draw's %.3f "
+	                                     "(bound a twentieth)",
+	                                     repeat, counted ) );
+
+	//And a stopped clock is not a run of repeats for ever: past kMaxRepeats in
+	//a row every draw counts again.
+	{
+		Rig stopped;
+		stopped.repeat = 12;
+		if( perturb.countEveryDraw )
+		{
+			TestModel model;
+			model.countEveryDraw = true;
+			stopped.plugin.SetModelForTest( model );
+		}
+		if( !stopped.Init( 160, 90 ) || !stopped.Render( 2 ) )
+			return 1;
+		Check( stopped.plugin.CountedDrawsForTest() == 2 + 2 * ( 12 - 1 - 8 ),
+		       fmt( "a clock stopped for 12 draws: %lld counted of 24 (want 2 frames + the %d past the 8 repeats each)",
+		            stopped.plugin.CountedDrawsForTest(), 2 * ( 12 - 1 - 8 ) ) );
+	}
+	return g_failures;
+}
+
+//===========================================================================
+// --clock: Resolume sends SetTime in milliseconds; every other rig tells the
+// plugin seconds outright. Here the plugin votes on the unit against the wall
+// clock as it does in a host, with each instant drawn twice, at 60 fps of
+// real time. The frame it switches from the wall clock to the host's must not
+// take its step ACROSS the two clocks, and no repeat may move time.
+//===========================================================================
+int RunClock( const Perturb& perturb )
+{
+	Say( "\n=== clock: milliseconds as Resolume sends them, each instant drawn twice, 60 fps of real time\n" );
+	Rig rig;
+	if( perturb.countEveryDraw )
+	{
+		TestModel model;
+		model.countEveryDraw = true;
+		rig.plugin.SetModelForTest( model );
+		Say( "  (WRONG MODEL: no repeat guard)\n" );
+	}
+	rig.millis = true;
+	rig.paced  = true;
+	rig.repeat = 2;
+	int w = 320, h = 180;
+	ChooseRaster( w, h );
+	if( !rig.Init( w, h ) )
+		return 1;
+	rig.Set( PT_DETAIL, DetailParam( 128 ) );
+	const double speed    = SpeedFromParam( rig.plugin.EffectiveForTest( PT_SPEED ) );
+	const double frameSim = speed / 60.0;
+
+	const int frames = 40;
+	int settledAt = -1, repeatMoves = 0, exactAfter = 0, checkedAfter = 0;
+	double frameStart = 0.0, lastCounted = 0.0, maxStep = 0.0, worstAfter = 0.0;
+	rig.afterDraw = [ & ]( int draw ) {
+		const double t = rig.plugin.SimTime();
+		if( draw == 0 )
+		{
+			const int f = rig.frame - 1;
+			const double step = t - lastCounted;
+			maxStep = std::max( maxStep, step );
+			if( settledAt < 0 && rig.plugin.ClockScaleForTest() != 0.0 )
+				settledAt = f;
+			//From the frame after the switch every step is the host's own.
+			else if( settledAt >= 0 && f > settledAt )
+			{
+				const double expect = ( f * ( 1000.0 / 60.0 ) * 0.001 - ( f - 1 ) * ( 1000.0 / 60.0 ) * 0.001 ) * speed;
+				++checkedAfter;
+				worstAfter = std::max( worstAfter, std::abs( step - expect ) );
+				if( std::abs( step - expect ) <= 1e-9 )
+					++exactAfter;
+			}
+			lastCounted = t;
+			frameStart  = t;
+		}
+		else if( t != frameStart )
+			++repeatMoves;
+	};
+	if( !rig.Render( frames ) )
+		return 1;
+
+	Check( settledAt >= 0 && settledAt <= 8 && rig.plugin.ClockScaleForTest() == 0.001,
+	       fmt( "the unit settles on milliseconds (scale %.4g) at frame %d (bound 8)", rig.plugin.ClockScaleForTest(),
+	            settledAt ) );
+	Check( maxStep <= 3.0 * frameSim,
+	       fmt( "no frame steps across the wall clock and the host's: the largest step %.5f tau_A, one frame is %.5f "
+	            "(bound 3 frames; the clamp would be %.3f)",
+	            maxStep, frameSim, 0.1 * speed ) );
+	Check( checkedAfter > 0 && exactAfter == checkedAfter,
+	       fmt( "after the switch every step is the host's: %d of %d frames exact (worst %.3g tau_A)", exactAfter,
+	            checkedAfter, worstAfter ) );
+	Check( repeatMoves == 0, fmt( "%d of %d repeat draws moved simulated time (want 0)", repeatMoves, frames ) );
+	return g_failures;
+}
+
+//===========================================================================
+// --diag: Arena 7.29 deinitialises a plugin on another thread while it
+// instantiates the next, and deletes the SDK's prototype mid-instantiateGL if
+// the constructor is slow, so the constructor must take microseconds and
+// touch no disk. The log folder is made in InitGL -- by mkdir(2): the shell's
+// `mkdir -p '...'` took milliseconds on the host's GL thread and broke on a
+// quote in the path.
+//===========================================================================
+int RunDiag( const Perturb& )
+{
+	Say( "\n=== diag: a quick constructor that touches no disk, and a log folder made wherever it is asked for\n" );
+	//A log folder whose path has a quote and a space in it, as a home folder
+	//may (O'Brien's Mac).
+	char base[] = "/tmp/cttest-diag-XXXXXX";
+	if( mkdtemp( base ) == nullptr )
+	{
+		Check( false, "could not make a temporary folder" );
+		return g_failures;
+	}
+	const std::string parent = std::string( base ) + "/O'Brien's logs";
+	const std::string folder = parent + "/containment";
+	setenv( "CONTAINMENT_LOG_DIR", folder.c_str(), 1 );
+	auto exists = []( const std::string& path ) {
+		struct stat info {};
+		return ::stat( path.c_str(), &info ) == 0;
+	};
+
+	//The first constructor in the process, as a host's first instance.
+	const auto start = std::chrono::steady_clock::now();
+	auto* plugin     = new ContainmentPlugin();
+	const double constructMs =
+		std::chrono::duration< double, std::milli >( std::chrono::steady_clock::now() - start ).count();
+	delete plugin;
+	Check( constructMs < 1.0, fmt( "the first constructor took %.3f ms (bound 1 ms)", constructMs ) );
+	Check( !exists( parent ), "the constructor made no folder: the log folder waits for InitGL" );
+
+	//InitGL, through a rig, as a host makes it.
+	double initMs = 0.0;
+	{
+		Rig rig;
+		const auto t0 = std::chrono::steady_clock::now();
+		const bool ok = rig.Init( 64, 36 );
+		initMs        = std::chrono::duration< double, std::milli >( std::chrono::steady_clock::now() - t0 ).count();
+		if( ok )
+			rig.Render( 1 );
+	}
+	const std::string log = diag::logPath();
+	std::string text;
+	{
+		std::FILE* file = std::fopen( log.c_str(), "r" );
+		if( file )
+		{
+			char buffer[ 4096 ];
+			size_t got = 0;
+			while( ( got = std::fread( buffer, 1, sizeof( buffer ), file ) ) > 0 )
+				text.append( buffer, got );
+			std::fclose( file );
+		}
+	}
+	Check( log.rfind( folder + "/", 0 ) == 0 && exists( folder ) && text.find( "GL vendor=" ) != std::string::npos,
+	       fmt( "InitGL (%.1f ms, shaders included) made the folder under a path with a quote in it and logged the GL "
+	            "strings there (%s)",
+	            initMs, exists( folder ) ? "folder there" : "NO FOLDER" ) );
+
+	//Tidy up: the log, the folders, the temporary folder -- and the folder
+	//the shell's quoting made instead, with the quotes gone, if it made one.
+	std::remove( log.c_str() );
+	::rmdir( folder.c_str() );
+	::rmdir( parent.c_str() );
+	const std::string mangled = std::string( base ) + "/OBriens logs";
+	Check( !exists( mangled ), "no folder made at a mangled path (the shell's quoting made \"OBriens logs\")" );
+	::rmdir( ( mangled + "/containment" ).c_str() );
+	::rmdir( mangled.c_str() );
+	::rmdir( base );
+	return g_failures;
+}
+
+//===========================================================================
+// --audio (offline): the follower moves only when time passes. A host that
+// draws an instant twice hands the analyser dt = 0 on the second draw; a
+// follower that takes a whole release (or attack, or the peak's decay) on
+// dt = 0 snaps to the raw spectrum there, so the release never shows and the
+// level reads full scale. Only the very first frame may snap.
+//===========================================================================
+int RunAudio( const Perturb& )
+{
+	Say( "\n=== audio: the follower moves only when time passes; dt = 0 is no time\n" );
+	//A second of a tone with a beat on it, then a second of silence.
+	auto spectrum = []( int frame, float* bins ) {
+		const double t    = frame / 60.0;
+		const double beat = std::fmod( t, 0.5 );
+		const float level = t < 1.0 ? static_cast< float >( 0.3 + 1.2 * std::exp( -beat / 0.06 ) ) : 0.0f;
+		for( int i = 0; i < audio::kBins; ++i )
+			bins[ i ] = level * ( 1.0f - static_cast< float >( i ) / audio::kBins );
+	};
+	audio::Settings settings;
+	audio::Analyser once, twice;
+	double worstLevel = 0.0, worstKick = 0.0;
+	int firedDiffer = 0, frames = 120;
+	float levelAtStop = 0.0f, levelQuarter = 0.0f;
+	for( int f = 0; f < frames; ++f )
+	{
+		float bins[ audio::kBins ];
+		spectrum( f, bins );
+		const float dt = f == 0 ? 0.0f : 1.0f / 60.0f;
+		once.Update( bins, audio::kBins, dt, settings );
+		twice.Update( bins, audio::kBins, dt, settings );
+		const bool firedFirst = twice.Fired();
+		//The repeat: the same spectrum, no time.
+		twice.Update( bins, audio::kBins, 0.0f, settings );
+		worstLevel = std::max( worstLevel, static_cast< double >( std::abs( once.Level() - twice.Level() ) ) );
+		worstKick  = std::max( worstKick, static_cast< double >( std::abs( once.Kick() - twice.Kick() ) ) );
+		if( once.Fired() != firedFirst )
+			++firedDiffer;
+		if( f == 59 )
+			levelAtStop = once.Level();
+		if( f == 59 + 15 )
+			levelQuarter = once.Level();
+	}
+	Check( worstLevel == 0.0 && worstKick == 0.0 && firedDiffer == 0,
+	       fmt( "every frame followed by a dt = 0 update: level differs by up to %.4f, kick by %.4f, %d onsets differ "
+	            "(want 0, 0, 0)",
+	            worstLevel, worstKick, firedDiffer ) );
+	Check( once.Onsets() == twice.Onsets(),
+	       fmt( "onsets: %llu drawn once, %llu with the repeats", once.Onsets(), twice.Onsets() ) );
+	Check( levelAtStop > 0.5f && levelQuarter > 0.05f && levelQuarter < 0.6f * levelAtStop,
+	       fmt( "the release is a release: level %.3f when the tone stops, %.3f a quarter second later", levelAtStop,
+	            levelQuarter ) );
+
+	//A clock that stops with sound still coming: nothing moves.
+	{
+		audio::Analyser held;
+		float bins[ audio::kBins ];
+		for( int f = 0; f < 30; ++f )
+		{
+			spectrum( f, bins );
+			held.Update( bins, audio::kBins, f == 0 ? 0.0f : 1.0f / 60.0f, settings );
+		}
+		const float before = held.Level();
+		for( int i = 0; i < 30; ++i )
+		{
+			for( float& v : bins )
+				v *= 0.5f;
+			held.Update( bins, audio::kBins, 0.0f, settings );
+		}
+		Check( held.Level() == before,
+		       fmt( "30 updates with no time passing and the sound fading: level %.4f before, %.4f after", before,
+		            held.Level() ) );
+	}
+	//The cold start still snaps: the first frame has no previous one.
+	{
+		audio::Analyser cold;
+		float bins[ audio::kBins ];
+		spectrum( 0, bins );
+		cold.Update( bins, audio::kBins, 0.0f, settings );
+		Check( cold.Level() > 0.99f && !cold.Fired(),
+		       fmt( "the very first frame snaps to the spectrum (level %.3f) and fires nothing", cold.Level() ) );
+	}
+	return g_failures;
+}
+
+//===========================================================================
 // --negative
 //===========================================================================
 int RunNegative( bool offline )
@@ -2285,6 +2717,10 @@ int RunNegative( bool offline )
 	add( "names", RunNames, "Feed given Fuel's name", []( Perturb& p ) { p.namesDuplicate = true; } );
 	add( "open", RunOpen, "Open as it was: the zero-gradient ghost, no margin, no absorbing layer",
 	     []( Perturb& p ) { p.legacyOpen = true; } );
+	add( "repeats", RunRepeats, "no repeat guard: every draw of an instant advances the plasma",
+	     []( Perturb& p ) { p.countEveryDraw = true; } );
+	add( "clock", RunClock, "no repeat guard, milliseconds, each instant drawn twice",
+	     []( Perturb& p ) { p.countEveryDraw = true; } );
 	//The ones --offline may run: they make no GL context.
 	if( offline )
 		cases.erase( std::remove_if( cases.begin(), cases.end(),

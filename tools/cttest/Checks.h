@@ -28,6 +28,10 @@ int RunPresets( const Perturb& perturb );
 int RunReference( const Perturb& perturb );
 int RunVacuum( const Perturb& perturb );
 int RunNames( const Perturb& perturb );
+int RunRepeats( const Perturb& perturb );
+int RunClock( const Perturb& perturb );
+int RunDiag( const Perturb& perturb );
+int RunAudio( const Perturb& perturb );
 /// The negative controls; `offline` runs only those of the checks above that
 /// need no GL context.
 int RunNegative( bool offline = false );

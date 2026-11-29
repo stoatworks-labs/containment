@@ -14,6 +14,15 @@ namespace containment
     that makes the *next* effect in the chain look broken, which is where the
     bug report will come from.
 
+    What it saves is everything this plugin's passes touch: the viewport,
+    clear colour, blend, depth / cull / scissor, the program, the vertex array
+    and array buffer, the draw and read framebuffers, pixel pack / unpack
+    alignment, the active unit and the 2D texture on each of the first 16
+    units. Containment's own additions over vectrix's: the program, the
+    framebuffers, the alignments and the texture units (`cttest --state`
+    dirties all of them, a texture on every unit and unit 3 active, and
+    compares after an allocating frame and two more).
+
     `ScopedGLState` is the only addition. The renderer has several early
     returns -- a buffer that would not allocate, a shader that did not compile,
     a sample count of one -- and every one of them has to put the state back.
@@ -21,6 +30,10 @@ namespace containment
 */
 struct SavedGLState
 {
+	/// Texture units whose 2D binding is saved: every unit a pass of this
+	/// plugin binds (the update pass binds fifteen), and GL 4.1's minimum.
+	static constexpr int kSavedUnits = 16;
+
 	GLint viewport[ 4 ];
 	GLboolean blend;
 	GLint blendSrcRGB;
@@ -33,7 +46,14 @@ struct SavedGLState
 	GLboolean cullFace;
 	GLboolean scissorTest;
 	GLint vertexArray;
+	GLint arrayBuffer;
 	GLint activeTexture;
+	GLint textures[ kSavedUnits ];
+	GLint program;
+	GLint drawFramebuffer;
+	GLint readFramebuffer;
+	GLint packAlignment;
+	GLint unpackAlignment;
 
 	void Capture()
 	{
@@ -58,11 +78,42 @@ struct SavedGLState
 		glGetIntegerv( GL_BLEND_DST_ALPHA, &blendDstAlpha );
 		programPointSize = glIsEnabled( GL_PROGRAM_POINT_SIZE );
 		glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &vertexArray );
+		glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &arrayBuffer );
+		//The program and the framebuffers are put back as found, not to 0
+		//and not to HostFBO: the passes leave program 0 bound, and binding
+		//GL_FRAMEBUFFER for the composite moves the READ framebuffer too.
+		glGetIntegerv( GL_CURRENT_PROGRAM, &program );
+		glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &drawFramebuffer );
+		glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &readFramebuffer );
+		glGetIntegerv( GL_PACK_ALIGNMENT, &packAlignment );
+		glGetIntegerv( GL_UNPACK_ALIGNMENT, &unpackAlignment );
+		//Every unit's texture. The passes unbind what they bound to 0, not to
+		//the host's, and an allocation sizes its texture under the SDK's
+		//Scoped2DTextureBinding, which clears whichever unit is active.
 		glGetIntegerv( GL_ACTIVE_TEXTURE, &activeTexture );
+		for( int unit = 0; unit < kSavedUnits; ++unit )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + unit ) );
+			glGetIntegerv( GL_TEXTURE_BINDING_2D, &textures[ unit ] );
+		}
+		//Our work starts on unit 0, one of the units put back, rather than on
+		//whichever unit the host left active.
+		glActiveTexture( GL_TEXTURE0 );
 	}
 
 	void Restore() const
 	{
+		for( int unit = kSavedUnits - 1; unit >= 0; --unit )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + unit ) );
+			glBindTexture( GL_TEXTURE_2D, static_cast< GLuint >( textures[ unit ] ) );
+		}
+		glActiveTexture( static_cast< GLenum >( activeTexture ) );
+		glUseProgram( static_cast< GLuint >( program ) );
+		glBindFramebuffer( GL_DRAW_FRAMEBUFFER, static_cast< GLuint >( drawFramebuffer ) );
+		glBindFramebuffer( GL_READ_FRAMEBUFFER, static_cast< GLuint >( readFramebuffer ) );
+		glPixelStorei( GL_PACK_ALIGNMENT, packAlignment );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, unpackAlignment );
 		glViewport( viewport[ 0 ], viewport[ 1 ], viewport[ 2 ], viewport[ 3 ] );
 		glClearColor( clearColour[ 0 ], clearColour[ 1 ], clearColour[ 2 ], clearColour[ 3 ] );
 		if( depthTest )
@@ -83,7 +134,7 @@ struct SavedGLState
 		//Put back the host's, not 0: a host that keeps a vertex array bound
 		//across plugin calls would otherwise find it gone.
 		glBindVertexArray( static_cast< GLuint >( vertexArray ) );
-		glActiveTexture( static_cast< GLenum >( activeTexture ) );
+		glBindBuffer( GL_ARRAY_BUFFER, static_cast< GLuint >( arrayBuffer ) );
 	}
 };
 
@@ -107,39 +158,5 @@ struct ScopedGLState
 	ScopedGLState( const ScopedGLState& ) = delete;
 	ScopedGLState& operator=( const ScopedGLState& ) = delete;
 };
-
-/// Unbind texture units 1 .. count-1 by hand, leaving unit 0 active.
-///
-/// Call it after the draw, inside the scope of a pass that binds THREE or
-/// more units. Every `ffglex::Scoped2DTextureBinding` clears to 0 on exit on
-/// whichever unit is active THEN, and every `ScopedSamplerActivation` sets
-/// unit 0 on exit -- so unwinding three interleaved pairs clears unit 2, sets
-/// unit 0, and then "clears unit 1" on unit 0. Unit 1 stays bound into the
-/// host's context, and after DeInitGL it is a deleted texture. Two pairs
-/// happen to unwind correctly, which is why the pattern looked safe.
-inline void releaseTextureUnits( int count )
-{
-	for( int unit = count - 1; unit >= 1; --unit )
-	{
-		glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + unit ) );
-		glBindTexture( GL_TEXTURE_2D, 0 );
-	}
-	glActiveTexture( GL_TEXTURE0 );
-}
-
-/// Additive. The caustic mesh is drawn with this, so where the water folds the
-/// light over on itself the layers add -- which is what a caustic IS.
-inline void setAdditiveBlend()
-{
-	glEnable( GL_BLEND );
-	glBlendFunc( GL_ONE, GL_ONE );
-}
-
-/// Premultiplied "over", for putting a finished image onto the output.
-inline void setOverBlend()
-{
-	glEnable( GL_BLEND );
-	glBlendFunc( GL_ONE, GL_ONE_MINUS_SRC_ALPHA );
-}
 
 } // namespace containment

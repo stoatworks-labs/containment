@@ -1,0 +1,341 @@
+{
+  "SW Containment": {
+    "uid": "CT01",
+    "kind": "effect",
+    "harvested_from": "Arena 7.29.0",
+    "params": [
+      {
+        "name": "Opacity",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "drywet": true
+      },
+      {
+        "name": "Preset",
+        "type": "choice",
+        "options": [
+          "Custom",
+          "Clip Orb",
+          "Green Orb",
+          "Guide Field Bubble",
+          "Cusp Leak",
+          "Rayleigh-Taylor",
+          "Quench Fireball"
+        ],
+        "default": "Custom",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Ball Size",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3889999985694885
+      },
+      {
+        "name": "Ball X",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Ball Y",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Temperature",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3149999976158142
+      },
+      {
+        "name": "Profile",
+        "type": "choice",
+        "options": [
+          "Gaussian",
+          "Top Hat"
+        ],
+        "default": "Gaussian",
+        "values": [
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Feed",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.10000000149011612
+      },
+      {
+        "name": "Clip Heats",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Fuel",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.15000000596046448
+      },
+      {
+        "name": "Field",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.25
+      },
+      {
+        "name": "Guide Field",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.699999988079071
+      },
+      {
+        "name": "Poles",
+        "type": "choice",
+        "options": [
+          "0",
+          "4",
+          "6",
+          "8",
+          "12"
+        ],
+        "default": "6",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0
+        ],
+        "default_value": 2.0
+      },
+      {
+        "name": "Coil Radius",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.10499999672174454
+      },
+      {
+        "name": "Coil Spin",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.550000011920929
+      },
+      {
+        "name": "Curvature",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3160000145435333
+      },
+      {
+        "name": "Quench",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Boundary",
+        "type": "choice",
+        "options": [
+          "Open",
+          "Wall"
+        ],
+        "default": "Wall",
+        "values": [
+          0.0,
+          1.0
+        ],
+        "default_value": 1.0
+      },
+      {
+        "name": "Speed",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5880456566810608
+      },
+      {
+        "name": "Resistivity",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Cooling",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Detail",
+        "type": "choice",
+        "options": [
+          "128",
+          "256",
+          "512",
+          "1024"
+        ],
+        "default": "256",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 1.0
+      },
+      {
+        "name": "Drive",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.27399998903274536
+      },
+      {
+        "name": "Drive Scale",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.44200000166893005
+      },
+      {
+        "name": "Audio",
+        "type": "choice",
+        "options": [
+          "Local",
+          "Composition",
+          "External"
+        ],
+        "default": "Composition",
+        "values": [
+          2.0,
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Audio Heat",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Audio Pellets",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Exposure",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.41670000553131104
+      },
+      {
+        "name": "Temperature Tint",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Ramp",
+        "type": "choice",
+        "options": [
+          "Hot",
+          "Aurora"
+        ],
+        "default": "Hot",
+        "values": [
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Glow",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3330000042915344
+      },
+      {
+        "name": "Field Lines",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Field Line Count",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.27300000190734863
+      },
+      {
+        "name": "View",
+        "type": "choice",
+        "options": [
+          "Picture",
+          "Density",
+          "Pressure",
+          "|B|",
+          "Beta",
+          "Speed",
+          "Div B"
+        ],
+        "default": "Picture",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Mix",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0
+      }
+    ]
+  }
+}

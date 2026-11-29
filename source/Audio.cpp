@@ -8,10 +8,20 @@ namespace containment::audio
 namespace
 {
 /// A one-pole coefficient for a time constant, given the frame length. Returns
-/// 1 -- snap straight to the target -- for a time constant of zero.
+/// 1 -- snap straight to the target -- for a time constant of zero, and 0 --
+/// stay put -- when no time has passed.
+///
+/// dt = 0 is not "the whole step": it is what a host that draws one instant
+/// twice (Resolume's preview and output) hands over on the second draw, and
+/// as "snap" it threw the envelope straight onto the raw spectrum there and
+/// collapsed the normalising peak onto the level, so the release never showed
+/// and the level read full scale on anything above the floor. Only the cold
+/// start snaps, and Update() asks for that itself.
 float coefficient( float dt, float tau )
 {
-	if( tau <= 1e-4f || dt <= 0.0f )
+	if( dt <= 0.0f )
+		return 0.0f;
+	if( tau <= 1e-4f )
 		return 1.0f;
 
 	return 1.0f - std::exp( -dt / tau );
@@ -55,11 +65,14 @@ void Analyser::Update( const float* bins, int count, float dt, const Settings& s
 {
 	const int n = std::clamp( count, 0, kBins );
 
-	const float attack   = coefficient( dt, std::max( 0.0f, settings.attackSeconds ) );
-	const float release  = coefficient( dt, std::max( 0.0f, settings.releaseSeconds ) );
-	const float peakFall = coefficient( dt, kPeakTau );
-	const float fluxFall = coefficient( dt, 1.0f );
-	const float holdFall = coefficient( dt, std::max( 0.0f, settings.holdSeconds ) );
+	//The very first frame snaps every follower to what it sees (see the cold
+	//start below); after that, a frame with no time in it moves none of them.
+	const bool snap      = !primed;
+	const float attack   = snap ? 1.0f : coefficient( dt, std::max( 0.0f, settings.attackSeconds ) );
+	const float release  = snap ? 1.0f : coefficient( dt, std::max( 0.0f, settings.releaseSeconds ) );
+	const float peakFall = snap ? 1.0f : coefficient( dt, kPeakTau );
+	const float fluxFall = snap ? 1.0f : coefficient( dt, 1.0f );
+	const float holdFall = snap ? 1.0f : coefficient( dt, std::max( 0.0f, settings.holdSeconds ) );
 
 	float sum      = 0.0f;
 	float riseSum  = 0.0f;
@@ -98,8 +111,8 @@ void Analyser::Update( const float* bins, int count, float dt, const Settings& s
 	//
 	// On the very first frame there is no previous frame. `binPrevious` is a
 	// buffer of zeroes, so every bin reads as having risen from silence and
-	// the flux comes out enormous -- and because `dt` is zero on that frame
-	// every one-pole below snaps rather than filters, so `fluxMean` takes
+	// the flux comes out enormous -- and because that frame snaps every
+	// one-pole below rather than filtering, `fluxMean` takes
 	// that whole number as its adaptive floor. The bar is then several times
 	// any real onset and decays with a one-second time constant, which
 	// leaves the detector DEAF for about a second and a half.

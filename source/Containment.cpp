@@ -1,5 +1,7 @@
 #include "Containment.h"
 
+#include "ArenaPresets.h"
+
 #include "Diag.h"
 #include "GLState.h"
 #include "Presets.h"
@@ -49,6 +51,14 @@ constexpr int kClockVotes = 4;
 /// when a composition is scrubbed or the machine sleeps; a plasma that runs
 /// a minute in one frame has simply lost everything it was doing.
 constexpr double kMaxFrameDelta = 0.1;
+
+/// A draw whose host time moved by less than this (and not backwards) is the
+/// host drawing the same instant again -- Resolume's preview, output and
+/// thumbnails -- and is not a frame. More than kMaxRepeats of them in a row
+/// is not a repeat but a stopped clock, and every draw counts again. The
+/// fleet's numbers.
+constexpr double kRepeatSeconds = 0.0005;
+constexpr int kMaxRepeats       = 8;
 
 std::string g_mutationFind;
 std::string g_mutationReplace;
@@ -179,6 +189,18 @@ void ContainmentPlugin::SetShaderMutationForTest( const std::string& find, const
 }
 
 //---------------------------------------------------------------------------
+namespace
+{
+// The preset installer logs once, from the first constructor in Resolume, which
+// can come before InitGL has opened the log: open it here (idempotent, and
+// mkdir(2) rather than a shell) rather than lose the line.
+void presetLog( const std::string& message )
+{
+	containment::diag::init();
+	containment::diag::info( message );
+}
+} // namespace
+
 ContainmentPlugin::ContainmentPlugin()
 {
 	SetMinInputs( 1 );
@@ -321,11 +343,18 @@ ContainmentPlugin::ContainmentPlugin()
 	}
 	for( unsigned int id = PT_ABOUT_TEXT; id < PT_COUNT; ++id )
 		SetParamGroup( id, "About" );
+
+	// Resolume's own preset menu: write the bundled presets into its preset
+	// folder before Arena reads it. Once per process; nothing outside Resolume.
+	stoatworks::arena_presets::installBundled( &presetLog );
 }
 
 //---------------------------------------------------------------------------
 FFResult ContainmentPlugin::InitGL( const FFGLViewportStruct* vp )
 {
+	//The quad's set-up binds a vertex array and a buffer under the SDK's
+	//scoped bindings, which leave 0 bound rather than the host's.
+	ScopedGLState restore;
 	diag::init();
 	diag::info( std::string( "GL vendor=" ) + glStringOrUnknown( GL_VENDOR ) + " renderer="
 	            + glStringOrUnknown( GL_RENDERER ) + " version=" + glStringOrUnknown( GL_VERSION ) );
@@ -1110,6 +1139,22 @@ void ContainmentPlugin::UpdateClock()
 }
 
 //---------------------------------------------------------------------------
+Grid ContainmentPlugin::WantedGrid( int width, int height ) const
+{
+	const int detail = optionIndex( P( PT_DETAIL ), kDetailCount );
+	//Open is a window onto a bigger bottle: a margin of simulated cells all
+	//round the frame, never shown, holding the absorbing layer.
+	const int boundaryNow = test.boundary >= 0 ? test.boundary
+	                                           : optionIndex( P( PT_BOUNDARY ), static_cast< int >( Boundary::Count ) );
+	const float marginFraction = test.marginFraction >= 0.0f ? test.marginFraction : kMarginFraction;
+	const int margin = boundaryNow == static_cast< int >( Boundary::Open ) && !test.legacyOpen
+	                       ? static_cast< int >( std::lround( marginFraction * kDetailCells[ detail ] ) )
+	                       : 0;
+	return gridRasterW > 0 && gridRasterH > 0 ? ChooseGrid( gridRasterW, gridRasterH, kDetailCells[ detail ], margin )
+	                                          : ChooseGrid( width, height, kDetailCells[ detail ], margin );
+}
+
+//---------------------------------------------------------------------------
 FFResult ContainmentPlugin::ProcessOpenGL( ProcessOpenGLStruct* pgl )
 {
 	if( pgl == nullptr || pgl->numInputTextures < 1 || pgl->inputTextures[ 0 ] == nullptr )
@@ -1125,6 +1170,100 @@ FFResult ContainmentPlugin::ProcessOpenGL( ProcessOpenGLStruct* pgl )
 	const GLint* hostViewport = restore.saved.viewport;
 	glDisable( GL_BLEND );
 
+	//-------------------------------------------------------------------
+	// Repeat draws. Resolume draws every instant two or more times -- the
+	// preview, the output, thumbnails -- with SetTime repeating the same
+	// time. Such a draw composites the light the last counted draw made, with
+	// whatever Mix and Exposure say now, so every view of one instant is the
+	// same picture. Nothing advances on it: not the plasma, the stirring's
+	// random walk, the field-line solver's V-cycle, the audio, the clock-unit
+	// vote or the clock read-back (which, read straight after the counted
+	// draw, stalled the host's thread until the GPU had finished every
+	// substep). lastDrawRaw does not move on a repeat, so a run of tiny steps
+	// cannot creep forward into looking like a frame; more than kMaxRepeats
+	// in a row is a clock that has stopped, and every draw counts again.
+	//
+	// The step is in seconds once the clock unit is known and in raw host
+	// units before. A real frame at 60 fps is 0.0167 s or 16.7 ms and a
+	// repeat is exactly 0 in both, so an undecided unit cannot fool it. A
+	// host that never calls SetTime never repeats.
+	//-------------------------------------------------------------------
+	bool repeated = false;
+	if( hostTime >= 0.0 && lastDrawRaw >= 0.0 )
+	{
+		const double scale = clockScale != 0.0 ? clockScale : 1.0;
+		const double moved = ( hostTime - lastDrawRaw ) * scale;
+		if( moved >= 0.0 && moved < kRepeatSeconds )
+			repeated = ++repeatRun <= kMaxRepeats && !test.countEveryDraw;
+		else
+			repeatRun = 0;
+	}
+	//A repeat can only show light that is there, made for this grid. A new
+	//Detail or Boundary between the views of one instant is a counted draw.
+	if( repeated )
+	{
+		const Grid wanted = WantedGrid( width, height );
+		if( !shown || wanted.nx != grid.nx || wanted.ny != grid.ny || wanted.ox != grid.ox || wanted.fx != grid.fx
+		    || wanted.fy != grid.fy )
+			repeated = false;
+	}
+	if( !repeated )
+	{
+		if( hostTime >= 0.0 )
+			lastDrawRaw = hostTime;
+		if( !Simulate( source, width, height ) )
+			return FF_FAIL;
+		++countedDraws;
+	}
+
+	const FFGLTexCoords maxCoords = GetMaxGLTexCoords( source );
+	const int view                = shownView;
+	const float lines             = shownLines;
+	const float lineSpacing       = shownLineSpacing;
+
+	//-------------------------------------------------------------------
+	// Composite, into the host's framebuffer and viewport.
+	//-------------------------------------------------------------------
+	glBindFramebuffer( GL_FRAMEBUFFER, pgl->HostFBO );
+	glViewport( hostViewport[ 0 ], hostViewport[ 1 ], hostViewport[ 2 ], hostViewport[ 3 ] );
+	{
+		const GLuint p = Id( Program::Composite );
+		glUseProgram( p );
+		samplers( p, { "InputTexture", "Emission", "Glow0", "Glow1", "Glow2", "Potential" } );
+		uniform2f( p, "MaxUV", maxCoords.s, maxCoords.t );
+		const bool exact = source.HardwareWidth == source.Width && source.HardwareHeight == source.Height
+		                   && hostViewport[ 2 ] == width && hostViewport[ 3 ] == height && hostViewport[ 0 ] == 0
+		                   && hostViewport[ 1 ] == 0;
+		uniform1i( p, "ExactInput", exact ? 1 : 0 );
+		uniform1i( p, "View", view );
+		const double ev = ExposureFromParam( P( PT_EXPOSURE ) );
+		uniform1f( p, "Gain", static_cast< float >( std::pow( 2.0, ev ) / kEmissionReference ) );
+		const float glowAmount = view == 0 ? glowFraction : 0.0f;
+		uniform1f( p, "GlowAmount", glowAmount );
+		//The light moved into the glare leaves the core. The wrong model, for
+		//--negative, leaves the core whole and ADDS the glare: a bloom.
+		uniform1f( p, "CoreWeight", test.additiveGlow ? 1.0f : 1.0f - glowAmount );
+		uniform3f( p, "GlowShare", kGlowShare[ 0 ], kGlowShare[ 1 ], kGlowShare[ 2 ] );
+		uniform1f( p, "LineAmount", lines );
+		uniform1f( p, "LineSpacing", lineSpacing );
+		//The potential covers the margin; the frame's uv maps into it.
+		glUniform4f( location( p, "PotentialMap" ), static_cast< float >( grid.fx ) / grid.nx,
+		             static_cast< float >( grid.fy ) / grid.ny, static_cast< float >( grid.ox ) / grid.nx,
+		             static_cast< float >( grid.oy ) / grid.ny );
+		uniform1f( p, "MixAmount", std::clamp( P( PT_MIX ), 0.0f, 1.0f ) );
+		const GLuint potential = havePotential ? PotentialTextureID() : emission.TextureID();
+		BoundTextures bound( { source.Handle, emission.TextureID(), glow[ 0 ].TextureID(), glow[ 1 ].TextureID(),
+		                       glow[ 2 ].TextureID(), potential } );
+		quad.Draw();
+		glUseProgram( 0 );
+	}
+
+	return FF_SUCCESS;
+}
+
+//---------------------------------------------------------------------------
+bool ContainmentPlugin::Simulate( const FFGLTextureStruct& source, int width, int height )
+{
 	//-------------------------------------------------------------------
 	// Time. Frame-relative and clamped.
 	//-------------------------------------------------------------------
@@ -1178,22 +1317,11 @@ FFResult ContainmentPlugin::ProcessOpenGL( ProcessOpenGLStruct* pgl )
 	//-------------------------------------------------------------------
 	// The grid, and every allocation, before anything binds a texture.
 	//-------------------------------------------------------------------
-	const int detail  = optionIndex( P( PT_DETAIL ), kDetailCount );
-	//Open is a window onto a bigger bottle: a margin of simulated cells all
-	//round the frame, never shown, holding the absorbing layer.
-	const int boundaryNow = test.boundary >= 0 ? test.boundary
-	                                           : optionIndex( P( PT_BOUNDARY ), static_cast< int >( Boundary::Count ) );
-	const float marginFraction = test.marginFraction >= 0.0f ? test.marginFraction : kMarginFraction;
-	const int margin  = boundaryNow == static_cast< int >( Boundary::Open ) && !test.legacyOpen
-	                        ? static_cast< int >( std::lround( marginFraction * kDetailCells[ detail ] ) )
-	                        : 0;
-	const Grid wanted = gridRasterW > 0 && gridRasterH > 0
-	                        ? ChooseGrid( gridRasterW, gridRasterH, kDetailCells[ detail ], margin )
-	                        : ChooseGrid( width, height, kDetailCells[ detail ], margin );
+	const Grid wanted = WantedGrid( width, height );
 	if( !EnsureBuffers( width, height, wanted ) )
 	{
 		diag::error( "could not allocate the plasma's buffers" );
-		return FF_FAIL;
+		return false;
 	}
 
 	//-------------------------------------------------------------------
@@ -1271,44 +1399,11 @@ FFResult ContainmentPlugin::ProcessOpenGL( ProcessOpenGLStruct* pgl )
 		lineSpacing = static_cast< float >( span / LineCountFromParam( P( PT_LINE_COUNT ) ) );
 	}
 
-	//-------------------------------------------------------------------
-	// Composite, into the host's framebuffer and viewport.
-	//-------------------------------------------------------------------
-	glBindFramebuffer( GL_FRAMEBUFFER, pgl->HostFBO );
-	glViewport( hostViewport[ 0 ], hostViewport[ 1 ], hostViewport[ 2 ], hostViewport[ 3 ] );
-	{
-		const GLuint p = Id( Program::Composite );
-		glUseProgram( p );
-		samplers( p, { "InputTexture", "Emission", "Glow0", "Glow1", "Glow2", "Potential" } );
-		uniform2f( p, "MaxUV", maxCoords.s, maxCoords.t );
-		const bool exact = source.HardwareWidth == source.Width && source.HardwareHeight == source.Height
-		                   && hostViewport[ 2 ] == width && hostViewport[ 3 ] == height && hostViewport[ 0 ] == 0
-		                   && hostViewport[ 1 ] == 0;
-		uniform1i( p, "ExactInput", exact ? 1 : 0 );
-		uniform1i( p, "View", view );
-		const double ev = ExposureFromParam( P( PT_EXPOSURE ) );
-		uniform1f( p, "Gain", static_cast< float >( std::pow( 2.0, ev ) / kEmissionReference ) );
-		const float glowAmount = view == 0 ? glowFraction : 0.0f;
-		uniform1f( p, "GlowAmount", glowAmount );
-		//The light moved into the glare leaves the core. The wrong model, for
-		//--negative, leaves the core whole and ADDS the glare: a bloom.
-		uniform1f( p, "CoreWeight", test.additiveGlow ? 1.0f : 1.0f - glowAmount );
-		uniform3f( p, "GlowShare", kGlowShare[ 0 ], kGlowShare[ 1 ], kGlowShare[ 2 ] );
-		uniform1f( p, "LineAmount", lines );
-		uniform1f( p, "LineSpacing", lineSpacing );
-		//The potential covers the margin; the frame's uv maps into it.
-		glUniform4f( location( p, "PotentialMap" ), static_cast< float >( grid.fx ) / grid.nx,
-		             static_cast< float >( grid.fy ) / grid.ny, static_cast< float >( grid.ox ) / grid.nx,
-		             static_cast< float >( grid.oy ) / grid.ny );
-		uniform1f( p, "MixAmount", std::clamp( P( PT_MIX ), 0.0f, 1.0f ) );
-		const GLuint potential = havePotential ? PotentialTextureID() : emission.TextureID();
-		BoundTextures bound( { source.Handle, emission.TextureID(), glow[ 0 ].TextureID(), glow[ 1 ].TextureID(),
-		                       glow[ 2 ].TextureID(), potential } );
-		quad.Draw();
-		glUseProgram( 0 );
-	}
-
-	return FF_SUCCESS;
+	shownView        = view;
+	shownLines       = lines;
+	shownLineSpacing = lineSpacing;
+	shown            = true;
+	return true;
 }
 
 //---------------------------------------------------------------------------
@@ -1349,6 +1444,7 @@ FFResult ContainmentPlugin::DeInitGL()
 	speedKnown    = false;
 	clockPending  = false;
 	havePotential = false;
+	shown         = false;
 	return FF_SUCCESS;
 }
 

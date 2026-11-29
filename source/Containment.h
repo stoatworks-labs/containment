@@ -42,6 +42,7 @@ struct TestModel
 	float spongeEFolds   = -1.0f;///< >= 0: the absorbing layer's e-foldings (else kSpongeEFolds; 0 is no layer)
 	float backgroundDensity  = kBackgroundDensity;
 	float backgroundPressure = kBackgroundPressure;
+	bool countEveryDraw      = false;///< no repeat guard: every draw is a frame (the wrong model)
 };
 
 /**
@@ -78,6 +79,16 @@ public:
 	void SetClockScaleForTest( double scale )
 	{
 		clockScale = scale;
+	}
+	/// The host clock's unit as voted (0: not decided yet; 1 seconds; 0.001 ms).
+	double ClockScaleForTest() const
+	{
+		return clockScale;
+	}
+	/// Draws that advanced the plasma, as opposed to repeats of an instant.
+	long long CountedDrawsForTest() const
+	{
+		return countedDraws;
 	}
 	void SetModelForTest( const TestModel& model )
 	{
@@ -197,7 +208,13 @@ private:
 	Model CurrentModel() const;
 
 	void UpdateClock();
+	/// The grid this input wants: Detail cells on the short side, Open's margin.
+	Grid WantedGrid( int width, int height ) const;
 	bool EnsureBuffers( int width, int height, const Grid& wanted );
+	/// Everything a counted draw does before the composite: the clock, the
+	/// audio, the events, the plasma and its light. False if the buffers
+	/// would not allocate.
+	bool Simulate( const FFGLTextureStruct& source, int width, int height );
 
 	/// Uniforms every state pass shares: grid, gas, boundary, coils, forces.
 	void SetStateUniforms( GLuint program ) const;
@@ -292,6 +309,19 @@ private:
 	double lastNow      = -1.0;
 	double simTime      = 0.0;
 	bool settledJump    = false;
+
+	//-------------------------------------------------------------------
+	// Repeat draws. Resolume draws each instant two or more times (preview,
+	// output, thumbnails) with SetTime repeating the same time; those draws
+	// show the last counted draw's light again and advance nothing.
+	//-------------------------------------------------------------------
+	double lastDrawRaw     = -1.0;///< the host time of the last counted draw
+	int repeatRun          = 0;
+	long long countedDraws = 0;
+	bool shown             = false;///< a counted draw has left light to show
+	int shownView          = 0;    ///< what that draw's light was made for
+	float shownLines       = 0.0f;
+	float shownLineSpacing = 0.0f;
 
 	//-------------------------------------------------------------------
 	// Events, on the rising edge.

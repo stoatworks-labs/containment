@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <thread>
 
 #include <zlib.h>
 
@@ -15,6 +16,7 @@ namespace cttest
 int g_failures = 0;
 int g_rasterW   = 0;
 int g_rasterH   = 0;
+int g_repeat    = 1;
 
 void ChooseRaster( int& width, int& height )
 {
@@ -298,7 +300,8 @@ bool Rig::Init( int w, int h, const Floats* picture )
 		std::fprintf( stderr, "InitGL failed -- see the diagnostics log for which shader\n" );
 		return false;
 	}
-	plugin.SetClockScaleForTest( 1.0 );
+	if( !millis )
+		plugin.SetClockScaleForTest( 1.0 );
 
 	const Floats card = picture ? *picture : BuildCard( width, height );
 	sourceTexture     = MakeTexture( width, height, card.data() );
@@ -353,12 +356,23 @@ void Rig::Quiet()
 	Set( PT_COOLING, 0.0f );
 }
 
-bool Rig::Render( int frames )
+bool Rig::Render( int frames, std::vector< Floats >* views )
 {
+	const int draws = std::max( 1, repeat > 0 ? repeat : g_repeat );
 	for( int i = 0; i < frames; ++i )
 	{
 		const double seconds = static_cast< double >( frame ) / fps;
-		plugin.SetTime( seconds );
+		if( paced )
+		{
+			if( !paceStarted )
+			{
+				paceStart   = std::chrono::steady_clock::now() - std::chrono::duration_cast< std::chrono::steady_clock::duration >(
+					                                                 std::chrono::duration< double >( seconds ) );
+				paceStarted = true;
+			}
+			std::this_thread::sleep_until( paceStart + std::chrono::duration_cast< std::chrono::steady_clock::duration >(
+				                                           std::chrono::duration< double >( seconds ) ) );
+		}
 		const double beat  = std::fmod( seconds, 0.5 );
 		const float strike = feed == AudioFeed::Pulses ? static_cast< float >( 0.15 + 1.5 * std::exp( -beat / 0.06 ) ) : 0.0f;
 		for( int bin = 0; bin < audio::kBins; ++bin )
@@ -369,14 +383,27 @@ bool Rig::Render( int frames )
 		}
 		++frame;
 
-		glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
-		glViewport( 0, 0, width, height );
-		glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
-		glClear( GL_COLOR_BUFFER_BIT );
-		if( plugin.ProcessOpenGL( &process ) != FF_SUCCESS )
+		//A host restates the time before every draw of the instant.
+		for( int d = 0; d < draws; ++d )
 		{
-			std::fprintf( stderr, "ProcessOpenGL failed\n" );
-			return false;
+			plugin.SetTime( millis ? seconds * 1000.0 : seconds );
+			glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
+			glViewport( 0, 0, width, height );
+			glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+			glClear( GL_COLOR_BUFFER_BIT );
+			const auto start = std::chrono::steady_clock::now();
+			if( plugin.ProcessOpenGL( &process ) != FF_SUCCESS )
+			{
+				std::fprintf( stderr, "ProcessOpenGL failed\n" );
+				return false;
+			}
+			const int kind = d == 0 ? 0 : 1;
+			drawMs[ kind ] += std::chrono::duration< double, std::milli >( std::chrono::steady_clock::now() - start ).count();
+			++drawCount[ kind ];
+			if( afterDraw )
+				afterDraw( d );
+			if( views && i == frames - 1 )
+				views->push_back( Output() );
 		}
 	}
 	return true;

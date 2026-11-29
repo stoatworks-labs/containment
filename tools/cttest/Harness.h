@@ -13,7 +13,9 @@
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl3.h>
 
+#include <chrono>
 #include <cmath>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -36,6 +38,10 @@ extern int g_failures;
 /// own raster and at 320x180, CI's.
 extern int g_rasterW, g_rasterH;
 void ChooseRaster( int& width, int& height );
+/// `--repeat N`: every rig draws each frame N times at the same host time, as
+/// Resolume does (the preview, the output, thumbnails: SetTime repeats the
+/// same time before each). 1 is once. A rig's own `repeat` overrides it.
+extern int g_repeat;
 std::string fmt( const char* format, ... );
 void Check( bool condition, const std::string& message );
 void Say( const char* format, ... );
@@ -67,6 +73,7 @@ struct Perturb
 	bool stillUlp         = false;///< --still expects one ulp more in one pixel
 	bool additiveGlow     = false;///< run the plugin's glow as an additive bloom
 	bool legacyOpen       = false;///< run Open as it was: zero-gradient ghost, no absorbing layer
+	bool countEveryDraw   = false;///< run with no repeat guard: every draw of an instant a frame
 };
 
 //---------------------------------------------------------------------------
@@ -103,6 +110,21 @@ struct Rig
 	int frame            = 0;
 	double fps           = 60.0;
 	AudioFeed feed       = AudioFeed::Silence;
+	/// Draws per frame at the same host time (0: `--repeat`, else this).
+	int repeat           = 0;
+	/// Send SetTime in milliseconds, as Resolume does, and leave the plugin to
+	/// vote on the unit rather than telling it seconds. Set before Init.
+	bool millis          = false;
+	/// Hold every frame to 1 / fps of real time, so the wall clock the unit
+	/// vote compares against moves as it does in a host.
+	bool paced           = false;
+	/// Called after every draw with the draw's index within its frame (0 is
+	/// the counted one, 1.. the repeats).
+	std::function< void( int ) > afterDraw;
+	/// CPU time spent in ProcessOpenGL, and draws: [ 0 ] first draws of a
+	/// frame, [ 1 ] the repeats.
+	double drawMs[ 2 ]     = { 0.0, 0.0 };
+	long long drawCount[ 2 ] = { 0, 0 };
 
 	ProcessOpenGLStruct process    = {};
 	FFGLTextureStruct inputStruct  = {};
@@ -113,8 +135,12 @@ struct Rig
 	void Upload( const Floats& picture );
 	void Set( unsigned int id, float value );
 	void Press( unsigned int id );
-	bool Render( int frames = 1 );
+	/// `views`, when given, gets the output after each draw of the LAST frame.
+	bool Render( int frames = 1, std::vector< Floats >* views = nullptr );
 	Floats Output() const;
+
+	std::chrono::steady_clock::time_point paceStart;
+	bool paceStarted = false;
 
 	/// A physics rig: the plasma alone. No feed, no drive, no spin, no
 	/// curvature, no audio: the only thing happening is what the check sets.

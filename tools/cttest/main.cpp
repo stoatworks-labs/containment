@@ -32,6 +32,10 @@
         --still      Mix 0 is the identity, bit for bit
         --glow       the glare moves light and makes none
         --state      the host's GL state comes back as it went in
+        --repeats    each instant drawn three times looks as it does drawn once
+        --clock      milliseconds as Resolume sends them: the unit vote, the switch
+        --diag       the constructor is quick and touches no disk; the log folder
+        --audio      the audio follower moves only when time passes (offline)
         --mutation   one character changed in a shipped shader must fail a check
         --negative   every check above against a deliberately wrong model
         --bench      ms/frame at 720p, 1080p and 4K for each Detail
@@ -338,6 +342,8 @@ int main( int argc, char** argv )
 				"cttest -- render Containment offline and measure its plasma\n\n"
 				"  --out PATH        render the card and write it here\n"
 				"  --size WxH        render size (default 1280x720)\n"
+				"  --repeat N        draw every frame N times at the same host time, as Resolume does\n"
+				"                    (preview, output, thumbnails); any mode, any check\n"
 				"  --frames N        frames at 60 fps before reading back (default 180)\n"
 				"  --ignite N        press Ignite on frame N. Repeatable.\n"
 				"  --pellet N        press Pellet on frame N. Repeatable.\n"
@@ -353,8 +359,8 @@ int main( int argc, char** argv )
 				"  --allow-no-gl     with a GL check: SKIP loudly, not FAIL, when no context can be made\n"
 				"  --size WxH        with a check: every rig renders at this raster instead of its own\n\n"
 				"  --briowu --alfven --conserve --divb --balance --rt --cusp --frozen --quench\n"
-				"  --resist --floors --still --glow --state --open --presets --mutation --negative\n"
-				"  --reference --vacuum --names (offline) --bench\n" );
+				"  --resist --floors --still --glow --state --open --repeats --clock --diag --presets\n"
+				"  --mutation --negative --reference --vacuum --names --audio (offline) --bench\n" );
 			return 0;
 		}
 		else if( argument == "--out" && hasNext )
@@ -412,6 +418,15 @@ int main( int argc, char** argv )
 		}
 		else if( argument == "--allow-no-gl" )
 			allowNoGL = true;
+		else if( argument == "--repeat" && hasNext )
+		{
+			g_repeat = std::atoi( argv[ ++i ] );
+			if( g_repeat < 1 || g_repeat > 64 )
+			{
+				std::fprintf( stderr, "--repeat wants 1..64 draws a frame\n" );
+				return 2;
+			}
+		}
 		else if( argument.rfind( "--", 0 ) == 0 )
 			mode = argument.substr( 2 );
 		else
@@ -440,7 +455,8 @@ int main( int argc, char** argv )
 	{
 		const Perturb none;
 		const std::pair< const char*, int ( * )( const Perturb& ) > offline[] = {
-			{ "names", RunNames }, { "presets", RunPresets }, { "reference", RunReference }, { "vacuum", RunVacuum } };
+			{ "names", RunNames }, { "presets", RunPresets }, { "reference", RunReference }, { "vacuum", RunVacuum },
+			{ "audio", RunAudio } };
 		for( const auto& check : offline )
 			if( mode == check.first )
 			{
@@ -491,7 +507,7 @@ int main( int argc, char** argv )
 		{ "balance", RunBalance }, { "rt", RunRT },       { "cusp", RunCusp },         { "frozen", RunFrozen },
 		{ "quench", RunQuench }, { "resist", RunResist }, { "floors", RunFloors },     { "still", RunStill },
 		{ "glow", RunGlow },     { "state", RunState },   { "mutation", RunMutation }, { "equilibrium", RunEquilibrium },
-		{ "open", RunOpen },
+		{ "open", RunOpen },     { "repeats", RunRepeats }, { "clock", RunClock },   { "diag", RunDiag },
 	};
 
 	int result = -1;

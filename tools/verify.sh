@@ -15,8 +15,8 @@
 #   demo          the browser demo's copy of those shaders is still the
 #                 plugin's, piece for piece and program for program.
 #   offline       the checks that need no GL -- names, presets, the Brio-Wu
-#                 reference, the coils' vacuum field -- and their negative
-#                 controls. This is what CI runs.
+#                 reference, the coils' vacuum field, the audio follower --
+#                 and their negative controls. This is what CI runs.
 #   physics       every GL check, TWICE: at each check's own raster, and with
 #                 every rig at 320x180, CI's. The grid is the check's either way
 #                 (Detail cells on the short side, the aspect the check asked
@@ -27,6 +27,9 @@
 #   pipe          the fleet's --pipe frame format: a partial frame at EOF ends
 #                 the stream, a cue naming no control is refused, and a reader
 #                 that hangs up ends the run with exit 1, not SIGPIPE's 141.
+#   repeat        Resolume draws each instant two or more times (preview,
+#                 output, thumbnails): a take drawn three times an instant is
+#                 the take drawn once, byte for byte.
 #   sweep         does every control change the picture.
 #   bundle        lipo (universal), plugMain, the plist, an ad-hoc signature.
 #   oxbow         a real FFGL host loads the bundle and reports the name, id
@@ -125,7 +128,7 @@ fi
 step "offline"
 #---------------------------------------------------------------------------
 if out=$( "$CTTEST" --offline 2>&1 ); then
-	pass "cttest --offline: names, presets, reference, vacuum; $( grep -o 'negative controls: .*' <<<"$out" )"
+	pass "cttest --offline: names, presets, reference, vacuum, audio; $( grep -o 'negative controls: .*' <<<"$out" )"
 else
 	printf '%s\n' "$out" | grep -E 'FAIL' | sed 's/^/      /'
 	fail "cttest --offline"
@@ -135,7 +138,7 @@ fi
 step "physics, at each check's own raster and at 320x180"
 #---------------------------------------------------------------------------
 # Every claim the README makes, in the order it makes them.
-checks="briowu alfven conserve divb balance rt cusp frozen quench resist floors still glow state open"
+checks="briowu alfven conserve divb balance rt cusp frozen quench resist floors still glow state open repeats clock diag"
 for size in own 320x180; do
 	for check in $checks; do
 		args=( "--$check" )
@@ -231,6 +234,26 @@ fi
 rm -f "$raw" "$cues"
 
 #---------------------------------------------------------------------------
+step "repeat: each instant drawn three times, as Resolume draws it"
+#---------------------------------------------------------------------------
+# SetTime repeats the same time before every draw of an instant. Everything
+# that keeps time -- the plasma, the coils' turn, the stirring's random walk,
+# the field lines' V-cycle, the audio follower and its pellets, Feed -- must
+# keep it by elapsed time, not by draws, or the preview, the output and the
+# thumbnails disagree and the plasma runs fast. The same take, once and three
+# times an instant, must be the same bytes.
+once=$( mktemp ); thrice=$( mktemp )
+film=( --film 120 --size 320x180 --beat --set "Audio Heat=0.6" --set "Audio Pellets=0.7" --set "Field Lines=0.5" )
+"$CTTEST" "${film[@]}" > "$once" 2>/dev/null
+"$CTTEST" "${film[@]}" --repeat 3 > "$thrice" 2>/dev/null
+if [[ -s "$once" ]] && cmp -s "$once" "$thrice"; then
+	pass "120 frames with the beat, Audio Heat, Audio Pellets and Field Lines on: once and three times an instant are byte for byte the same ($( wc -c < "$once" | tr -d ' ' ) bytes)"
+else
+	fail "drawn three times an instant the take is not the take drawn once: $( cmp "$once" "$thrice" 2>&1 | head -1 )"
+fi
+rm -f "$once" "$thrice"
+
+#---------------------------------------------------------------------------
 step "sweep"
 #---------------------------------------------------------------------------
 # The only thing that catches a uniform whose name does not match the C++.
@@ -311,6 +334,29 @@ fi
 step "bench (for the record)"
 #---------------------------------------------------------------------------
 "$CTTEST" --bench | sed 's/^/   /'
+
+# ---------------------------------------------------------------------------
+# Arena presets: the XML compiled into the plugin (presets/arena/**.xml) must be
+# what presets/arena.json says, built by the fleet kit in
+# stoatworks-backend/resolume-presets. The kit lives outside this repo, so a
+# machine without the backend checkout skips the check.
+# ---------------------------------------------------------------------------
+step "Arena presets"
+# presets/arena.json is generated from source/Presets.h (plus
+# presets/arena-extra.json) by tools/arena_presets_table.py.
+if python3 tools/arena_presets_table.py --check >/dev/null; then
+	pass "presets/arena.json agrees with source/Presets.h"
+else
+	fail "presets/arena.json is stale: run tools/arena_presets_table.py"
+fi
+KIT="${ARENA_PRESETS_KIT:-$HOME/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py}"
+if [[ ! -f "$KIT" ]]; then
+	printf '   skipped: no kit at %s -- presets/arena/**.xml is UNCHECKED\n' "$KIT"
+elif python3 "$KIT" build . --check >/dev/null 2>&1; then
+	pass "presets/arena/**.xml agrees with presets/arena.json"
+else
+	fail "presets/arena/**.xml is stale: run $KIT build ."
+fi
 
 printf '\n'
 if [ "$failures" -eq 0 ]; then
