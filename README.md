@@ -30,15 +30,15 @@ fresh ball) in `docs/demo.mp4`.</sub>
 
 ## Download
 
-**[v0.1.0](https://github.com/stoatworks-labs/containment/releases/tag/v0.1.0)** — prebuilt for macOS and Windows. Pick your platform:
+**[v0.1.1](https://github.com/stoatworks-labs/containment/releases/tag/v0.1.1)** — prebuilt for macOS and Windows. Pick your platform:
 
 <details>
 <summary><b>macOS</b> — Universal (Apple Silicon + Intel)</summary>
 
 | Build | Download | Size |
 | --- | --- | --- |
-| Universal (Apple Silicon + Intel) · .dmg disk image | [`containment-0.1.0-macos-universal.dmg`](https://github.com/stoatworks-labs/containment/releases/download/v0.1.0/containment-0.1.0-macos-universal.dmg) | 296 KB |
-| Universal (Apple Silicon + Intel) · .zip archive | [`containment-macos-universal.zip`](https://github.com/stoatworks-labs/containment/releases/latest/download/containment-macos-universal.zip) | 250 KB |
+| Universal (Apple Silicon + Intel) · .dmg disk image | [`containment-0.1.1-macos-universal.dmg`](https://github.com/stoatworks-labs/containment/releases/download/v0.1.1/containment-0.1.1-macos-universal.dmg) | 340 KB |
+| Universal (Apple Silicon + Intel) · .zip archive | [`containment-macos-universal.zip`](https://github.com/stoatworks-labs/containment/releases/latest/download/containment-macos-universal.zip) | 287 KB |
 
 </details>
 
@@ -47,8 +47,8 @@ fresh ball) in `docs/demo.mp4`.</sub>
 
 | Build | Download | Size |
 | --- | --- | --- |
-| x64 · .exe installer | [`containment-0.1.0-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/containment/releases/download/v0.1.0/containment-0.1.0-windows-x86_64-setup.exe) | 251 KB |
-| x64 · .zip archive | [`containment-windows-x86_64.zip`](https://github.com/stoatworks-labs/containment/releases/latest/download/containment-windows-x86_64.zip) | 147 KB |
+| x64 · .exe installer | [`containment-0.1.1-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/containment/releases/download/v0.1.1/containment-0.1.1-windows-x86_64-setup.exe) | 297 KB |
+| x64 · .zip archive | [`containment-windows-x86_64.zip`](https://github.com/stoatworks-labs/containment/releases/latest/download/containment-windows-x86_64.zip) | 175 KB |
 
 </details>
 
